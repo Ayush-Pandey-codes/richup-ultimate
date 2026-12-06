@@ -1,0 +1,34 @@
+{
+  "headers": {
+    "x-nextjs-stale-time": "300",
+    "x-nextjs-prerender": "1",
+    "x-next-cache-tags": "_N_T_/layout,_N_T_/how-to-play/layout,_N_T_/how-to-play/page,_N_T_/how-to-play"
+  },
+  "segmentPaths": [
+    "/_tree",
+    "/_full",
+    "/how-to-play/__PAGE__"
+  ],
+  "prefetchHints": {
+    "hints": 64,
+    "slots": {
+      "children": {
+        "hints": 96,
+        "slots": {
+          "children": {
+            "hints": 160,
+            "slots": null
+          }
+        }
+      }
+    }
+  },
+  "routeCache": {
+    "key": "/route-cache/APP_PAGE/f645d8d41542df994c6b07d8873d1f3606e9f59d489fbc4a3c4faf9bb1828963/$/how-to-play",
+    "owner": {
+      "kind": "APP_PAGE",
+      "sourceRoute": "/how-to-play/page"
+    },
+    "isFallback": false
+  }
+}
