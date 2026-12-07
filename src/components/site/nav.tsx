@@ -11,6 +11,7 @@ const LINKS = [
   { href: "/play", label: "Play" },
   { href: "/world", label: "Living World" },
   { href: "/leaderboard", label: "Leaderboards" },
+  { href: "/store", label: "Store" },
   { href: "/how-to-play", label: "How to play" },
 ];
 

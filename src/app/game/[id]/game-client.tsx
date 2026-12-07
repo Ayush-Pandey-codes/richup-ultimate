@@ -27,10 +27,10 @@ import { Modal, SoundToggle } from "@/components/site/ui";
 import { useToast } from "@/components/providers";
 import { api, formatMoney } from "@/lib/client";
 import { playSound } from "@/lib/sound";
-import { BOARD, GROUP_COLORS, groupSpaces, isOwnable, spaceAt } from "@/lib/game/board";
+import { BOARD, GROUP_COLORS, groupSpaces, isOwnable, spaceAt, getBoard } from "@/lib/game/board";
 import { netWorth, rentFor } from "@/lib/game/engine";
 import { RARITY_META, CATEGORY_META } from "@/lib/game/world";
-import type { AuctionState, GameAction, GameState, PlayerState, PropertyState, TradeOffer } from "@/lib/game/types";
+import type { AuctionState, ColorGroup, GameAction, GameState, PlayerState, PropertyState, TradeOffer } from "@/lib/game/types";
 
 interface GameResponse {
   state: GameState;
@@ -84,18 +84,20 @@ function ownedProperties(state: GameState, playerId: string): PropertyState[] {
 
 function ownsGroup(state: GameState, playerId: string, group: string | undefined): boolean {
   if (!group) return false;
-  return groupSpaces(group as never).every(
+  const board = getBoard(state.rules.boardMap);
+  return groupSpaces(board, group as ColorGroup).every(
     (space) => state.properties.find((property) => property.spaceId === space.id)?.ownerId === playerId,
   );
 }
 
 function tradableProperties(state: GameState, playerId: string): PropertyState[] {
+  const board = getBoard(state.rules.boardMap);
   return state.properties.filter((property) => {
     if (property.ownerId !== playerId || property.mortgaged || property.houses > 0) return false;
-    const space = spaceAt(property.spaceId);
+    const space = spaceAt(board, property.spaceId);
     if (!isOwnable(space)) return false;
     if (space.group) {
-      const hasBuildings = groupSpaces(space.group).some(
+      const hasBuildings = groupSpaces(board, space.group).some(
         (entry) => (state.properties.find((item) => item.spaceId === entry.id)?.houses ?? 0) > 0,
       );
       if (hasBuildings) return false;
@@ -129,17 +131,21 @@ export default function GameClient({
   const [now, setNow] = useState<number | null>(null);
   const [seenEvents, setSeenEvents] = useState<string[]>([]);
   const [worldOpen, setWorldOpen] = useState(false);
+  const [optimisticDice, setOptimisticDice] = useState<[number, number] | null>(null);
+  const [hoveredPlayerId, setHoveredPlayerId] = useState<string | null>(null);
   const versionRef = useRef(initialVersion);
   const lastEventRef = useRef<string | null>(initial.events.at(-1)?.id ?? null);
 
-  const apply = useCallback((next: GameState, nextVersion: number) => {
+  const apply = useCallback((next: GameState, nextVersion: number, fromAction = false) => {
     if (nextVersion < versionRef.current) return;
     const previousId = lastEventRef.current;
     const startIndex = previousId ? next.events.findIndex((event) => event.id === previousId) : -1;
     const fresh = startIndex >= 0 ? next.events.slice(startIndex + 1) : next.events;
-    for (const event of fresh.slice(-3)) {
-      const cue = SOUND_BY_EVENT[event.type];
-      if (cue) playSound(cue);
+    if (fromAction) {
+      for (const event of fresh.slice(-3)) {
+        const cue = SOUND_BY_EVENT[event.type];
+        if (cue) playSound(cue);
+      }
     }
     lastEventRef.current = next.events.at(-1)?.id ?? previousId;
     versionRef.current = nextVersion;
@@ -150,7 +156,7 @@ export default function GameClient({
   const refresh = useCallback(async () => {
     try {
       const data = await api<GameResponse>(`/api/games/${gameId}/state`);
-      apply(data.state, data.version);
+      apply(data.state, data.version, false);
     } catch {
       // transient network errors are retried by the polling loop
     }
@@ -160,7 +166,7 @@ export default function GameClient({
     void refresh();
     const timer = setInterval(() => {
       if (typeof document === "undefined" || document.visibilityState === "visible") void refresh();
-    }, 1500);
+    }, 800);
     return () => clearInterval(timer);
   }, [refresh]);
 
@@ -200,15 +206,21 @@ export default function GameClient({
   const send = useCallback(
     async (action: GameAction) => {
       setBusy(true);
+      if (action.type === "roll") {
+        // Optimistic dice: show random dice immediately
+        setOptimisticDice([Math.floor(Math.random() * 6) + 1, Math.floor(Math.random() * 6) + 1]);
+      }
       try {
         const data = await api<GameResponse>(`/api/games/${gameId}/action`, {
           method: "POST",
           body: JSON.stringify({ action }),
         });
-        apply(data.state, data.version);
+        apply(data.state, data.version, true);
+        setOptimisticDice(null);
       } catch (error) {
         toast(error instanceof Error ? error.message : "That action was rejected.", "error");
         void refresh();
+        setOptimisticDice(null);
       } finally {
         setBusy(false);
       }
@@ -221,10 +233,11 @@ export default function GameClient({
   const isMyTurn = active?.id === viewerId;
   const auction = state.auction;
   const trade = state.trade;
+  const board = getBoard(state.rules.boardMap);
   const canManage =
     isMyTurn && !auction && !trade && ["AWAITING_ROLL", "AWAITING_END_TURN", "JAIL_DECISION"].includes(state.phase);
-  const pendingSpace = state.pendingPurchase !== null ? spaceAt(state.pendingPurchase) : null;
-  const selectedSpace = selected !== null ? spaceAt(selected) : null;
+  const pendingSpace = state.pendingPurchase !== null ? spaceAt(board, state.pendingPurchase) : null;
+  const selectedSpace = selected !== null ? spaceAt(board, selected) : null;
   const selectedProperty = selected !== null ? state.properties.find((property) => property.spaceId === selected) : undefined;
   const myDeeds = me ? ownedProperties(state, me.id) : [];
   const unseenEvents = state.world.history.filter((entry) => !seenEvents.includes(entry.instanceId));
@@ -299,6 +312,8 @@ export default function GameClient({
                         ? "border-mint/50 bg-mint/[0.06]"
                         : "border-line bg-panel/70"
                   }`}
+                  onMouseEnter={() => setHoveredPlayerId(player.id)}
+                  onMouseLeave={() => setHoveredPlayerId(null)}
                 >
                   <div className="flex items-center gap-2">
                     <span
@@ -347,7 +362,14 @@ export default function GameClient({
             })}
           </section>
 
-          <GameBoard state={state} selected={selected} affected={highlights} onSelect={setSelected} />
+          <GameBoard
+            state={state}
+            selected={selected}
+            affected={highlights}
+            onSelect={setSelected}
+            optimisticDice={optimisticDice}
+            onHoverPlayer={setHoveredPlayerId}
+          />
 
           <section className="panel sticky bottom-2 z-30 p-4 shadow-2xl xl:static" aria-live="polite">
             <div className="mb-3 flex items-center justify-between gap-2">
@@ -861,7 +883,8 @@ function AuctionPanel({
   busy: boolean;
   onAction: (action: GameAction) => Promise<void>;
 }) {
-  const space = spaceAt(auction.spaceId);
+  const board = getBoard(state.rules.boardMap);
+  const space = spaceAt(board, auction.spaceId);
   const minimum = Math.max(auction.startingBid, auction.currentBid + 10);
   const [bid, setBid] = useState(minimum);
   const passed = auction.passed.includes(viewerId);
@@ -947,6 +970,7 @@ function TradeCard({
   onRespond: (accept: boolean) => void;
   onCancel: () => void;
 }) {
+  const board = getBoard(state.rules.boardMap);
   const from = state.players.find((player) => player.id === trade.fromId);
   const to = state.players.find((player) => player.id === trade.toId);
   const isRecipient = trade.toId === viewerId;
@@ -955,7 +979,7 @@ function TradeCard({
     <ul className="space-y-0.5 text-xs text-slate-300">
       {cash > 0 ? <li className="font-semibold text-mint">{formatMoney(cash)} cash</li> : null}
       {properties.map((spaceId) => (
-        <li key={spaceId}>{spaceAt(spaceId).name}</li>
+        <li key={spaceId}>{spaceAt(board, spaceId).name}</li>
       ))}
       {cash === 0 && properties.length === 0 ? <li className="text-muted">Nothing</li> : null}
     </ul>
@@ -1016,13 +1040,14 @@ function DeedsPanel({
   onSelect: (id: number) => void;
   onAction: (action: GameAction) => Promise<void>;
 }) {
+  const board = getBoard(state.rules.boardMap);
   if (deeds.length === 0) {
     return <p className="text-xs text-muted">You do not own any deeds yet. Land on an unowned space and buy it.</p>;
   }
   return (
     <ul className="space-y-1.5">
       {deeds.map((property) => {
-        const space = spaceAt(property.spaceId);
+        const space = spaceAt(board, property.spaceId);
         const group = space.group ? GROUP_COLORS[space.group] : null;
         return (
           <li key={property.spaceId} className="rounded-lg border border-line bg-ink/60 p-2">
@@ -1085,6 +1110,7 @@ function TradeModal({
   onClose: () => void;
   onSubmit: (payload: { toId: string; offerCash: number; requestCash: number; offerProperties: number[]; requestProperties: number[] }) => void;
 }) {
+  const board = getBoard(state.rules.boardMap);
   const opponents = state.players.filter((player) => player.id !== viewerId && !player.bankrupt);
   const [toId, setToId] = useState(opponents[0]?.id ?? "");
   const [offerCash, setOfferCash] = useState(0);
@@ -1118,7 +1144,7 @@ function TradeModal({
             <p className="label mt-2">Deeds</p>
             <ul className="scroll-thin max-h-40 space-y-1 overflow-y-auto">
               {mine.length === 0 ? <li className="text-xs text-muted">No tradable deeds (sell buildings and lift mortgages first).</li> : null}
-              {mine.map((property) => (
+                    {mine.map((property) => (
                 <li key={property.spaceId}>
                   <label className="flex items-center gap-2 text-xs text-slate-300">
                     <input
@@ -1131,7 +1157,7 @@ function TradeModal({
                         )
                       }
                     />
-                    {spaceAt(property.spaceId).name}
+                    {spaceAt(board, property.spaceId).name}
                   </label>
                 </li>
               ))}
@@ -1144,7 +1170,7 @@ function TradeModal({
             <p className="label mt-2">Deeds</p>
             <ul className="scroll-thin max-h-40 space-y-1 overflow-y-auto">
               {theirs.length === 0 ? <li className="text-xs text-muted">No tradable deeds on that side.</li> : null}
-              {theirs.map((property) => (
+                    {theirs.map((property) => (
                 <li key={property.spaceId}>
                   <label className="flex items-center gap-2 text-xs text-slate-300">
                     <input
@@ -1157,7 +1183,7 @@ function TradeModal({
                         )
                       }
                     />
-                    {spaceAt(property.spaceId).name}
+                    {spaceAt(board, property.spaceId).name}
                   </label>
                 </li>
               ))}

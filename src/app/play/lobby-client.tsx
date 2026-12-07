@@ -60,6 +60,7 @@ export default function LobbyClient({
   const [rooms, setRooms] = useState(initialRooms);
   const [roomName, setRoomName] = useState("");
   const [mode, setMode] = useState("classic");
+  const [boardMap, setBoardMap] = useState("classic");
   const [maxPlayers, setMaxPlayers] = useState(4);
   const [isPrivate, setIsPrivate] = useState(true);
   const [joinCode, setJoinCode] = useState("");
@@ -102,7 +103,7 @@ export default function LobbyClient({
       setUser(activeUser);
       const data = await api<{ room: { code: string } }>("/api/rooms", {
         method: "POST",
-        body: JSON.stringify({ name: roomName || undefined, mode, maxPlayers, isPrivate }),
+        body: JSON.stringify({ name: roomName || undefined, mode, maxPlayers, isPrivate, rules: { boardMap } }),
       });
       router.push(`/room/${data.room.code}`);
     });
@@ -245,6 +246,16 @@ export default function LobbyClient({
                   <option value="long">Long</option>
                   <option value="expanded">Expanded</option>
                   <option value="world-chaos">World Chaos</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="room-board" className="label">Board Map</label>
+                <select id="room-board" className="input" value={boardMap} onChange={(event) => setBoardMap(event.target.value)}>
+                  <option value="classic">Classic</option>
+                  <option value="world">World Tour</option>
+                  <option value="death-valley">Death Valley</option>
+                  <option value="lucky-wheel">Lucky Wheel</option>
+                  <option value="world-wonders">World Wonders</option>
                 </select>
               </div>
               <div>

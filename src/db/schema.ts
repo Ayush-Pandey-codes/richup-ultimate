@@ -26,6 +26,7 @@ export const users = pgTable(
     verificationToken: text("verification_token"),
     resetToken: text("reset_token"),
     resetTokenExpiresAt: timestamp("reset_token_expires_at", { withTimezone: true }),
+    coins: integer("coins").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -186,7 +187,66 @@ export const reports = pgTable("reports", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+export type CosmeticType = "token" | "board" | "emote";
+export type CosmeticRarity = "common" | "rare" | "epic" | "legendary";
+
+export const cosmeticItems = pgTable(
+  "cosmetic_items",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    type: varchar("type", { length: 16 }).notNull(), // token, board, emote
+    key: varchar("key", { length: 64 }).notNull(), // unique identifier like "token_gold_dice"
+    name: varchar("name", { length: 64 }).notNull(),
+    description: text("description"),
+    asset: varchar("asset", { length: 128 }).notNull(), // emoji, image path, or animation key
+    rarity: varchar("rarity", { length: 16 }).notNull().default("common"),
+    price: integer("price").notNull().default(0), // cost in coins
+    isDefault: boolean("is_default").notNull().default(false), // free for everyone
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("cosmetic_items_type_key_idx").on(table.type, table.key),
+    index("cosmetic_items_type_idx").on(table.type),
+  ],
+);
+
+export const userCosmetics = pgTable(
+  "user_cosmetics",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    cosmeticId: uuid("cosmetic_id")
+      .notNull()
+      .references(() => cosmeticItems.id, { onDelete: "cascade" }),
+    acquiredAt: timestamp("acquired_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("user_cosmetics_user_cosmetic_idx").on(table.userId, table.cosmeticId),
+    index("user_cosmetics_user_idx").on(table.userId),
+  ],
+);
+
+export const userEquipped = pgTable(
+  "user_equipped",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    type: varchar("type", { length: 16 }).notNull(), // token, board, emote
+    cosmeticId: uuid("cosmetic_id").references(() => cosmeticItems.id, { onDelete: "set null" }),
+  },
+  (table) => [
+    uniqueIndex("user_equipped_user_type_idx").on(table.userId, table.type),
+  ],
+);
+
 export type UserRow = typeof users.$inferSelect;
 export type RoomRow = typeof rooms.$inferSelect;
 export type RoomPlayerRow = typeof roomPlayers.$inferSelect;
 export type GameRow = typeof games.$inferSelect;
+export type CosmeticItemRow = typeof cosmeticItems.$inferSelect;
+export type UserCosmeticRow = typeof userCosmetics.$inferSelect;
+export type UserEquippedRow = typeof userEquipped.$inferSelect;

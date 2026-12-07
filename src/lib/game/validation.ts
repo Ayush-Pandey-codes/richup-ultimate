@@ -52,6 +52,9 @@ export const rulesSchema = z
     worldEventsEnabled: z.boolean().optional(),
     eventFrequencyLoops: z.number().int().min(2).max(12).optional(),
     investmentsEnabled: z.boolean().optional(),
+    boardMap: z.enum(["classic", "world", "death-valley", "lucky-wheel", "world-wonders"]).optional(),
+    teamsEnabled: z.boolean().optional(),
+    teamCount: z.number().int().min(2).max(4).optional(),
   })
   .partial();
 
@@ -100,5 +103,8 @@ export function defaultRulesFor(mode: GameMode): GameRules {
     worldEventsEnabled: true,
     eventFrequencyLoops: mode === "world-chaos" ? 3 : mode === "quick" ? 4 : 5,
     investmentsEnabled: mode === "expanded" || mode === "world-chaos",
+    boardMap: "classic",
+    teamsEnabled: false,
+    teamCount: 2,
   };
 }

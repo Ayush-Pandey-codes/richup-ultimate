@@ -1,4 +1,4 @@
-import { BOARD, groupSpaces, isOwnable, spaceAt } from "./board";
+import { BOARD, groupSpaces, isOwnable, spaceAt, getBoard, type BoardMapKey } from "./board";
 import { drawCard, type GameCard } from "./cards";
 import {
   addLaps,
@@ -24,6 +24,8 @@ import {
   type NewPlayerInput,
   type PlayerState,
   type PropertyState,
+  type BoardSpace,
+  type TeamState,
 } from "./types";
 
 let eventSeq = 0;
@@ -46,6 +48,18 @@ function isFinished(state: GameState): boolean {
   return (state.phase as string) === "FINISHED";
 }
 
+export function getStateBoard(state: GameState): readonly BoardSpace[] {
+  return getBoard(state.rules.boardMap);
+}
+
+export function stateSpaceAt(state: GameState, position: number): BoardSpace {
+  return spaceAt(getStateBoard(state), position);
+}
+
+export function stateGroupSpaces(state: GameState, group: ColorGroup): BoardSpace[] {
+  return groupSpaces(getStateBoard(state), group);
+}
+
 export function playerById(state: GameState, id: string): PlayerState | undefined {
   return state.players.find((player) => player.id === id);
 }
@@ -60,25 +74,27 @@ export function propertyOf(state: GameState, spaceId: number): PropertyState {
   return property;
 }
 
-export function ownsAllGroup(state: GameState, ownerId: string, group: ColorGroup): boolean {
-  const spaces = groupSpaces(group);
-  return spaces.every((space) => propertyOf(state, space.id).ownerId === ownerId);
+export function ownsAllGroup(state: GameState, ownerId: string | string[], group: ColorGroup): boolean {
+  const ownerIds = Array.isArray(ownerId) ? ownerId : [ownerId];
+  const spaces = stateGroupSpaces(state, group);
+  return spaces.every((space) => ownerIds.includes(propertyOf(state, space.id).ownerId ?? ""));
 }
 
-function ownedOfType(state: GameState, ownerId: string, type: "railroad" | "utility"): number {
-  return BOARD.filter((space) => space.type === type && propertyOf(state, space.id).ownerId === ownerId).length;
+function ownedOfType(state: GameState, ownerId: string | string[], type: "railroad" | "utility"): number {
+  const ownerIds = Array.isArray(ownerId) ? ownerId : [ownerId];
+  return getStateBoard(state).filter((space) => space.type === type && ownerIds.includes(propertyOf(state, space.id).ownerId ?? "")).length;
 }
 
 /** Event-adjusted market value of a deed (used for mortgages, trades and net worth). */
 export function propertyValue(state: GameState, spaceId: number): number {
-  const space = spaceAt(spaceId);
+  const space = stateSpaceAt(state, spaceId);
   const price = space.price ?? 0;
   const modifiers = spaceModifiers(state, space.group, space.type);
   return Math.round(price * modifiers.value);
 }
 
 export function buildCostFor(state: GameState, spaceId: number): number {
-  const space = spaceAt(spaceId);
+  const space = stateSpaceAt(state, spaceId);
   const base = space.houseCost ?? 0;
   return Math.max(10, Math.round(base * spaceModifiers(state, space.group, space.type).buildCost));
 }
@@ -88,15 +104,43 @@ export function goSalaryFor(state: GameState): number {
 }
 
 export function taxFor(state: GameState, spaceId: number): number {
-  const space = spaceAt(spaceId);
+  const space = stateSpaceAt(state, spaceId);
   return Math.round((space.tax ?? 0) * globalModifiers(state).tax);
 }
 
+/** Get available money for a player (team money if teams enabled). */
+function getPlayerMoney(state: GameState, player: PlayerState): number {
+  if (state.rules.teamsEnabled && player.teamId !== undefined && state.teams) {
+    return state.teams.find((t) => t.id === player.teamId)?.money ?? 0;
+  }
+  return player.money;
+}
+
+/** Set money for a player (updates team money if teams enabled). */
+function setPlayerMoney(state: GameState, player: PlayerState, amount: number): void {
+  if (state.rules.teamsEnabled && player.teamId !== undefined && state.teams) {
+    const team = state.teams.find((t) => t.id === player.teamId);
+    if (team) team.money = amount;
+  } else {
+    player.money = amount;
+  }
+}
+
+/** Add money to a player (adds to team money if teams enabled). */
+function addPlayerMoney(state: GameState, player: PlayerState, amount: number): void {
+  if (state.rules.teamsEnabled && player.teamId !== undefined && state.teams) {
+    const team = state.teams.find((t) => t.id === player.teamId);
+    if (team) team.money += amount;
+  } else {
+    player.money += amount;
+  }
+}
+
 export function netWorth(state: GameState, player: PlayerState): number {
-  let total = player.money;
+  let total = getPlayerMoney(state, player);
   for (const property of state.properties) {
     if (property.ownerId !== player.id) continue;
-    const space = spaceAt(property.spaceId);
+    const space = stateSpaceAt(state, property.spaceId);
     total += propertyValue(state, space.id) * (property.mortgaged ? 0.5 : 1);
     total += property.houses * (space.houseCost ?? 0);
   }
@@ -104,7 +148,7 @@ export function netWorth(state: GameState, player: PlayerState): number {
 }
 
 export function rentFor(state: GameState, spaceId: number, diceTotal: number): number {
-  const space = spaceAt(spaceId);
+  const space = stateSpaceAt(state, spaceId);
   if (!isOwnable(space)) return 0;
   const property = propertyOf(state, spaceId);
   if (!property.ownerId || property.mortgaged) return 0;
@@ -128,7 +172,13 @@ export function rentFor(state: GameState, spaceId: number, diceTotal: number): n
 }
 
 function credit(state: GameState, player: PlayerState, amount: number): void {
-  player.money += Math.round(amount);
+  const gain = Math.round(amount);
+  if (state.rules.teamsEnabled && player.teamId !== undefined && state.teams) {
+    const team = state.teams.find((t) => t.id === player.teamId);
+    if (team) team.money += gain;
+  } else {
+    player.money += gain;
+  }
 }
 
 function bankPot(state: GameState, amount: number): void {
@@ -137,17 +187,26 @@ function bankPot(state: GameState, amount: number): void {
 
 /** Sell houses/mortgages automatically so a debt can be covered when possible. */
 function raiseCash(state: GameState, player: PlayerState, target: number): void {
+  const currentMoney = getPlayerMoney(state, player);
+  if (currentMoney >= target) return;
+  
+  // Liquidate team assets if in teams mode, otherwise player assets
+  const teamPlayerIds = state.rules.teamsEnabled && player.teamId !== undefined
+    ? state.players.filter((p) => p.teamId === player.teamId).map((p) => p.id)
+    : [player.id];
+    
   const owned = state.properties
-    .filter((property) => property.ownerId === player.id)
-    .sort((a, b) => (spaceAt(b.spaceId).price ?? 0) - (spaceAt(a.spaceId).price ?? 0));
+    .filter((property) => teamPlayerIds.includes(property.ownerId ?? ""))
+    .sort((a, b) => (stateSpaceAt(state, b.spaceId).price ?? 0) - (stateSpaceAt(state, a.spaceId).price ?? 0));
 
   for (const property of owned) {
-    if (player.money >= target) return;
-    const space = spaceAt(property.spaceId);
-    while (property.houses > 0 && player.money < target) {
+    if (getPlayerMoney(state, player) >= target) return;
+    const space = stateSpaceAt(state, property.spaceId);
+    while (property.houses > 0) {
+      if (getPlayerMoney(state, player) >= target) return;
       const refund = Math.floor((space.houseCost ?? 0) / 2);
       property.houses -= 1;
-      player.money += refund;
+      addPlayerMoney(state, player, refund);
       pushEvent(state, {
         type: "sell",
         message: `${player.name} liquidated a building on ${space.name} for $${refund}.`,
@@ -159,12 +218,12 @@ function raiseCash(state: GameState, player: PlayerState, target: number): void 
   }
 
   for (const property of owned) {
-    if (player.money >= target) return;
+    if (getPlayerMoney(state, player) >= target) return;
     if (property.mortgaged || property.houses > 0) continue;
-    const space = spaceAt(property.spaceId);
+    const space = stateSpaceAt(state, property.spaceId);
     const value = Math.floor((space.price ?? 0) / 2);
     property.mortgaged = true;
-    player.money += value;
+    addPlayerMoney(state, player, value);
     pushEvent(state, {
       type: "mortgage",
       message: `${player.name} mortgaged ${space.name} for $${value}.`,
@@ -176,27 +235,78 @@ function raiseCash(state: GameState, player: PlayerState, target: number): void 
 }
 
 function checkVictory(state: GameState): void {
-  const alive = state.players.filter((player) => !player.bankrupt);
-  if (alive.length <= 1 && state.phase !== "FINISHED") {
-    const winner = alive[0];
-    state.phase = "FINISHED";
-    state.winnerId = winner ? winner.id : null;
-    state.auction = null;
-    state.trade = null;
-    state.pendingPurchase = null;
-    pushEvent(state, {
-      type: "victory",
-      message: winner ? `${winner.name} wins Richup Ultimate!` : "Everyone is bankrupt — no winner.",
-      playerId: winner?.id,
-    });
+  if (state.phase === "FINISHED") return;
+  
+  if (state.rules.teamsEnabled && state.teams && state.teams.length > 0) {
+    // Teams mode: check which teams still have alive players
+    const aliveTeams = state.teams.filter((team) => 
+      team.members.some((memberId) => {
+        const player = playerById(state, memberId);
+        return player && !player.bankrupt;
+      })
+    );
+    
+    if (aliveTeams.length <= 1) {
+      const winningTeam = aliveTeams[0];
+      state.phase = "FINISHED";
+      state.winnerId = winningTeam ? winningTeam.members[0] : null; // Use first member as winner id for compatibility
+      state.auction = null;
+      state.trade = null;
+      state.pendingPurchase = null;
+      pushEvent(state, {
+        type: "victory",
+        message: winningTeam ? `${winningTeam.name} wins Richup Ultimate!` : "All teams eliminated — no winner.",
+        playerId: winningTeam?.members[0],
+      });
+    }
+  } else {
+    // Standard mode
+    const alive = state.players.filter((player) => !player.bankrupt);
+    if (alive.length <= 1) {
+      const winner = alive[0];
+      state.phase = "FINISHED";
+      state.winnerId = winner ? winner.id : null;
+      state.auction = null;
+      state.trade = null;
+      state.pendingPurchase = null;
+      pushEvent(state, {
+        type: "victory",
+        message: winner ? `${winner.name} wins Richup Ultimate!` : "Everyone is bankrupt — no winner.",
+        playerId: winner?.id,
+      });
+    }
   }
 }
 
 function bankruptcy(state: GameState, player: PlayerState, creditorId: string | null): void {
   const creditor = creditorId ? playerById(state, creditorId) : undefined;
-  player.bankrupt = true;
-  if (creditor && creditor.id !== player.id) credit(state, creditor, player.money);
-  player.money = 0;
+  
+  // In teams mode, don't mark individual players bankrupt - the team shares money
+  // Only mark bankrupt if the whole team is eliminated (handled in checkVictory)
+  if (state.rules.teamsEnabled && player.teamId !== undefined && state.teams) {
+    // Transfer assets to creditor or teammates
+    if (creditor && creditor.id !== player.id) {
+      // Credit the creditor's team
+      credit(state, creditor, getPlayerMoney(state, player));
+    } else {
+      // Distribute remaining money to teammates
+      const teammates = state.players.filter((p) => p.teamId === player.teamId && p.id !== player.id && !p.bankrupt);
+      if (teammates.length > 0) {
+        const share = Math.floor(getPlayerMoney(state, player) / teammates.length);
+        for (const teammate of teammates) {
+          addPlayerMoney(state, teammate, share);
+        }
+      }
+    }
+    player.money = 0;
+    player.bankrupt = true; // Mark as eliminated from active play
+  } else {
+    // Standard mode
+    player.bankrupt = true;
+    if (creditor && creditor.id !== player.id) credit(state, creditor, player.money);
+    player.money = 0;
+  }
+  
   player.inJail = false;
   player.jailCards = 0;
   for (const property of state.properties) {
@@ -204,6 +314,11 @@ function bankruptcy(state: GameState, player: PlayerState, creditorId: string | 
     property.houses = 0;
     if (creditor) {
       property.ownerId = creditor.id;
+    } else if (state.rules.teamsEnabled && player.teamId !== undefined) {
+      // Transfer to a teammate if possible
+      const teammate = state.players.find((p) => p.teamId === player.teamId && p.id !== player.id && !p.bankrupt);
+      property.ownerId = teammate?.id ?? null;
+      property.mortgaged = false;
     } else {
       property.ownerId = null;
       property.mortgaged = false;
@@ -211,7 +326,7 @@ function bankruptcy(state: GameState, player: PlayerState, creditorId: string | 
   }
   pushEvent(state, {
     type: "bankrupt",
-    message: `${player.name} is bankrupt and leaves the game.`,
+    message: `${player.name} is eliminated.`,
     playerId: player.id,
   });
   if (state.trade && (state.trade.fromId === player.id || state.trade.toId === player.id)) {
@@ -222,6 +337,7 @@ function bankruptcy(state: GameState, player: PlayerState, creditorId: string | 
 
 /**
  * Move money from a player to a creditor (or the bank / free-parking pot).
+ * In teams mode, uses team money pool.
  * Never allows a negative balance: assets are liquidated first, then bankruptcy.
  */
 function payMoney(
@@ -234,8 +350,19 @@ function payMoney(
 ): "paid" | "bankrupt" {
   const due = Math.max(0, Math.round(amount));
   if (due === 0) return "paid";
-  if (payer.money < due) raiseCash(state, payer, due);
-  if (payer.money < due) {
+  
+  // Get available money (team or individual)
+  const availableMoney = state.rules.teamsEnabled && payer.teamId !== undefined && state.teams
+    ? state.teams.find((t) => t.id === payer.teamId)?.money ?? 0
+    : payer.money;
+    
+  if (availableMoney < due) raiseCash(state, payer, due);
+  
+  const availableMoneyAfter = state.rules.teamsEnabled && payer.teamId !== undefined && state.teams
+    ? state.teams.find((t) => t.id === payer.teamId)?.money ?? 0
+    : payer.money;
+    
+  if (availableMoneyAfter < due) {
     pushEvent(state, {
       type: "bankrupt",
       message: `${payer.name} cannot cover ${label} ($${due}).`,
@@ -245,7 +372,15 @@ function payMoney(
     bankruptcy(state, payer, creditorId);
     return "bankrupt";
   }
-  payer.money -= due;
+  
+  // Deduct from team or individual
+  if (state.rules.teamsEnabled && payer.teamId !== undefined && state.teams) {
+    const team = state.teams.find((t) => t.id === payer.teamId);
+    if (team) team.money -= due;
+  } else {
+    payer.money -= due;
+  }
+  
   if (creditorId) {
     const creditor = playerById(state, creditorId);
     if (creditor && !creditor.bankrupt) credit(state, creditor, due);
@@ -266,9 +401,10 @@ function sendToJail(state: GameState, player: PlayerState): void {
 
 function advancePosition(state: GameState, player: PlayerState, steps: number, ctx: EngineContext): void {
   const from = player.position;
+  const board = getStateBoard(state);
   const raw = from + steps;
-  const laps = Math.floor(raw / BOARD.length);
-  const wrapped = ((raw % BOARD.length) + BOARD.length) % BOARD.length;
+  const laps = Math.floor(raw / board.length);
+  const wrapped = ((raw % board.length) + board.length) % board.length;
   const salary = goSalaryFor(state);
   if (laps > 0 && salary > 0) {
     credit(state, player, salary * laps);
@@ -293,23 +429,80 @@ function endTurnInternal(state: GameState, ctx: EngineContext): void {
   state.rollAgain = false;
   state.doublesRolled = 0;
   state.dice = null;
-  const alive = state.players.filter((player) => !player.bankrupt);
-  if (alive.length <= 1) {
-    checkVictory(state);
-    return;
+  
+  if (state.rules.teamsEnabled && state.teams && state.teams.length > 0) {
+    // Teams mode: alternate between teams, cycle through team members
+    const aliveTeams = state.teams.filter((team) =>
+      team.members.some((memberId) => {
+        const player = playerById(state, memberId);
+        return player && !player.bankrupt;
+      })
+    );
+    if (aliveTeams.length <= 1) {
+      checkVictory(state);
+      return;
+    }
+    
+    // Find next team
+    let nextTeamIndex = (state.currentTeamIndex + 1) % aliveTeams.length;
+    const nextTeam = aliveTeams[nextTeamIndex];
+    
+    // Find next alive player in that team (cycle through team members)
+    const teamMembers = state.players.filter((p) => p.teamId === nextTeam.id && !p.bankrupt);
+    if (teamMembers.length === 0) {
+      // Fallback: should not happen due to aliveTeams filter
+      checkVictory(state);
+      return;
+    }
+    
+    // Find the current player's index in their team to determine next team member
+    const currentPlayer = state.players[state.currentPlayerIndex];
+    let nextPlayer: PlayerState;
+    
+    if (currentPlayer && currentPlayer.teamId === nextTeam.id) {
+      // Same team, get next member
+      const currentMemberIndex = teamMembers.findIndex((p) => p.id === currentPlayer.id);
+      const nextMemberIndex = (currentMemberIndex + 1) % teamMembers.length;
+      nextPlayer = teamMembers[nextMemberIndex];
+    } else {
+      // Different team, start with first member of that team
+      nextPlayer = teamMembers[0];
+    }
+    
+    const nextIndex = state.players.findIndex((p) => p.id === nextPlayer.id);
+    if (nextIndex === -1) {
+      checkVictory(state);
+      return;
+    }
+    
+    // Increment round if we wrapped to the first team
+    if (nextTeamIndex === 0) state.round += 1;
+    state.currentTeamIndex = nextTeamIndex;
+    state.currentPlayerIndex = nextIndex;
+    state.turn += 1;
+    state.phase = nextPlayer.inJail ? "JAIL_DECISION" : "AWAITING_ROLL";
+    state.turnDeadline = ctx.now + state.rules.turnTimerSeconds * 1000;
+    pushEvent(state, { type: "turn", message: `${nextPlayer.name}'s turn (${nextTeam.name}).`, playerId: nextPlayer.id });
+  } else {
+    // Standard mode
+    const alive = state.players.filter((player) => !player.bankrupt);
+    if (alive.length <= 1) {
+      checkVictory(state);
+      return;
+    }
+    let index = state.currentPlayerIndex;
+    for (let step = 0; step < state.players.length; step += 1) {
+      index = (index + 1) % state.players.length;
+      if (!state.players[index].bankrupt) break;
+    }
+    if (index <= state.currentPlayerIndex) state.round += 1;
+    state.currentPlayerIndex = index;
+    state.turn += 1;
+    const next = state.players[index];
+    state.phase = next.inJail ? "JAIL_DECISION" : "AWAITING_ROLL";
+    state.turnDeadline = ctx.now + state.rules.turnTimerSeconds * 1000;
+    pushEvent(state, { type: "turn", message: `${next.name}'s turn.`, playerId: next.id });
   }
-  let index = state.currentPlayerIndex;
-  for (let step = 0; step < state.players.length; step += 1) {
-    index = (index + 1) % state.players.length;
-    if (!state.players[index].bankrupt) break;
-  }
-  if (index <= state.currentPlayerIndex) state.round += 1;
-  state.currentPlayerIndex = index;
-  state.turn += 1;
-  const next = state.players[index];
-  state.phase = next.inJail ? "JAIL_DECISION" : "AWAITING_ROLL";
-  state.turnDeadline = ctx.now + state.rules.turnTimerSeconds * 1000;
-  pushEvent(state, { type: "turn", message: `${next.name}'s turn.`, playerId: next.id });
   checkVictory(state);
 }
 
@@ -335,7 +528,7 @@ function finishTurnAfterResolution(state: GameState, ctx: EngineContext): void {
 function startAuction(state: GameState, spaceId: number, ctx: EngineContext): void {
   const eligible = state.players.filter((player) => !player.bankrupt);
   if (state.rules.auctionsEnabled && eligible.length >= 2) {
-    const space = spaceAt(spaceId);
+    const space = stateSpaceAt(state, spaceId);
     state.auction = {
       spaceId,
       currentBid: 0,
@@ -361,12 +554,12 @@ function startAuction(state: GameState, spaceId: number, ctx: EngineContext): vo
 function resolveAuction(state: GameState, ctx: EngineContext): void {
   const auction = state.auction;
   if (!auction) return;
-  const space = spaceAt(auction.spaceId);
+  const space = stateSpaceAt(state, auction.spaceId);
   const property = propertyOf(state, auction.spaceId);
   if (auction.currentBidderId && auction.currentBid > 0 && property.ownerId === null) {
     const winner = playerById(state, auction.currentBidderId);
-    if (winner && !winner.bankrupt && winner.money >= auction.currentBid) {
-      winner.money -= auction.currentBid;
+    if (winner && !winner.bankrupt && getPlayerMoney(state, winner) >= auction.currentBid) {
+      addPlayerMoney(state, winner, -auction.currentBid);
       property.ownerId = winner.id;
       pushEvent(state, {
         type: "auction",
@@ -411,11 +604,12 @@ function applyCardEffect(state: GameState, player: PlayerState, card: GameCard, 
       break;
     }
     case "move-to": {
-      const steps = (effect.spaceId - player.position + BOARD.length) % BOARD.length;
+      const board = getStateBoard(state);
+      const steps = (effect.spaceId - player.position + board.length) % board.length;
       advancePosition(state, player, steps, ctx);
       pushEvent(state, {
         type: "move",
-        message: `${player.name} moves to ${spaceAt(effect.spaceId).name}.`,
+        message: `${player.name} moves to ${stateSpaceAt(state, effect.spaceId).name}.`,
         playerId: player.id,
         to: effect.spaceId,
       });
@@ -456,7 +650,7 @@ function applyCardEffect(state: GameState, player: PlayerState, card: GameCard, 
 
 function resolveTile(state: GameState, player: PlayerState, diceTotal: number, ctx: EngineContext, depth = 0): void {
   if (player.bankrupt || isFinished(state)) return;
-  const space = spaceAt(player.position);
+  const space = stateSpaceAt(state, player.position);
   state.phase = "RESOLVING_TILE";
 
   switch (space.type) {
@@ -567,7 +761,7 @@ function ownsProperty(state: GameState, playerId: string, spaceId: number): bool
 }
 
 function groupHasBuildings(state: GameState, group: ColorGroup): boolean {
-  return groupSpaces(group).some((space) => propertyOf(state, space.id).houses > 0);
+  return stateGroupSpaces(state, group).some((space) => propertyOf(state, space.id).houses > 0);
 }
 
 export function createGame(
@@ -577,6 +771,12 @@ export function createGame(
   if (params.players.length < 2) throw new Error("A game needs at least 2 players.");
   if (params.players.length > 8) throw new Error("A game supports at most 8 players.");
   const rules: GameRules = { ...(MODE_RULES[params.mode] ?? BASE_RULES), ...(params.rules ?? {}) };
+  
+  // Team assignment for teams mode
+  const teamCount = rules.teamsEnabled ? Math.min(rules.teamCount, params.players.length) : 0;
+  const teamColors = ["#4ade80", "#38bdf8", "#a78bfa", "#fbbf24", "#fb7185", "#fb923c", "#22d3ee", "#f472b6"];
+  const teamNames = ["Team Emerald", "Team Sapphire", "Team Amethyst", "Team Gold", "Team Rose", "Team Amber", "Team Cyan", "Team Magenta"];
+  
   const players: PlayerState[] = params.players.map((input, index) => ({
     id: input.id,
     name: input.name.slice(0, 24),
@@ -591,20 +791,46 @@ export function createGame(
     bankrupt: false,
     laps: 0,
     order: index,
+    teamId: rules.teamsEnabled ? index % teamCount : undefined,
   }));
+  
+  // Initialize teams
+  const teams: TeamState[] = [];
+  if (rules.teamsEnabled && teamCount > 0) {
+    for (let i = 0; i < teamCount; i++) {
+      const members = players.filter((p) => p.teamId === i).map((p) => p.id);
+      teams.push({
+        id: i,
+        name: teamNames[i] ?? `Team ${i + 1}`,
+        color: teamColors[i % teamColors.length],
+        money: rules.startingMoney * members.length,
+        members,
+      });
+    }
+  }
+  
+  // For teams mode, turn order alternates between teams
+  // First player of team 0 starts
+  let firstPlayerIndex = 0;
+  if (rules.teamsEnabled) {
+    // Find first player of team 0
+    firstPlayerIndex = players.findIndex((p) => p.teamId === 0);
+    if (firstPlayerIndex === -1) firstPlayerIndex = 0;
+  }
+  
   const state: GameState = {
     id: params.id,
     mode: params.mode,
     rules,
     phase: "AWAITING_ROLL",
     players,
-    properties: BOARD.filter(isOwnable).map((space) => ({
+    properties: getStateBoard({ rules } as GameState).filter(isOwnable).map((space) => ({
       spaceId: space.id,
       ownerId: null,
       houses: 0,
       mortgaged: false,
     })),
-    currentPlayerIndex: 0,
+    currentPlayerIndex: firstPlayerIndex,
     turn: 1,
     round: 1,
     dice: null,
@@ -622,11 +848,13 @@ export function createGame(
     turnDeadline: ctx.now + rules.turnTimerSeconds * 1000,
     createdAt: ctx.now,
     updatedAt: ctx.now,
+    teams,
+    currentTeamIndex: rules.teamsEnabled ? 0 : 0,
   };
   pushEvent(state, {
     type: "system",
-    message: `Match started (${params.mode} mode) with ${players.length} players. ${players[0].name} rolls first.`,
-    playerId: players[0].id,
+    message: `Match started (${params.mode} mode) with ${players.length} players. ${players[firstPlayerIndex].name} rolls first.`,
+    playerId: players[firstPlayerIndex].id,
   });
   syncWorld(state, ctx);
   return state;
@@ -717,12 +945,12 @@ export function applyAction(
       if (state.phase !== "AWAITING_PURCHASE" || state.pendingPurchase === null) {
         return { ok: false, error: "There is nothing to buy right now." };
       }
-      const space = spaceAt(state.pendingPurchase);
+      const space = stateSpaceAt(state, state.pendingPurchase);
       const property = propertyOf(state, space.id);
       if (property.ownerId !== null) return { ok: false, error: "This property already has an owner." };
       const price = space.price ?? 0;
-      if (player.money < price) return { ok: false, error: "You do not have enough cash to buy this property." };
-      player.money -= price;
+      if (getPlayerMoney(state, player) < price) return { ok: false, error: "You do not have enough cash to buy this property." };
+      addPlayerMoney(state, player, -price);
       property.ownerId = player.id;
       pushEvent(state, {
         type: "purchase",
@@ -745,7 +973,7 @@ export function applyAction(
       }
       const spaceId = state.pendingPurchase;
       state.pendingPurchase = null;
-      pushEvent(state, { type: "system", message: `${player.name} passed on ${spaceAt(spaceId).name}.`, playerId: player.id, spaceId });
+      pushEvent(state, { type: "system", message: `${player.name} passed on ${stateSpaceAt(state, spaceId).name}.`, playerId: player.id, spaceId });
       startAuction(state, spaceId, ctx);
       break;
     }
@@ -795,22 +1023,26 @@ export function applyAction(
       const turnError = ensureTurn(state, player);
       if (turnError) return turnError;
       if (!canManage(state)) return { ok: false, error: "Finish the pending action first." };
-      const space = spaceAt(action.spaceId);
+      const space = stateSpaceAt(state, action.spaceId);
       if (!isOwnable(space)) return { ok: false, error: "That space cannot be managed." };
       const property = propertyOf(state, space.id);
       if (property.ownerId !== player.id) return { ok: false, error: "You do not own that property." };
 
       if (action.type === "build") {
         if (space.type !== "property" || !space.group) return { ok: false, error: "Only city properties can be developed." };
-        if (!ownsAllGroup(state, player.id, space.group)) return { ok: false, error: "You must own the full colour group first." };
-        if (groupSpaces(space.group).some((entry) => propertyOf(state, entry.id).mortgaged)) {
+        // In teams mode, any teammate can build if team owns the full group
+        const ownerIds = state.rules.teamsEnabled && player.teamId !== undefined
+          ? state.players.filter((p) => p.teamId === player.teamId).map((p) => p.id)
+          : [player.id];
+        if (!ownsAllGroup(state, ownerIds, space.group)) return { ok: false, error: "Your team must own the full colour group first." };
+        if (stateGroupSpaces(state, space.group).some((entry) => propertyOf(state, entry.id).mortgaged)) {
           return { ok: false, error: "Lift all mortgages in this group first." };
         }
         if (property.houses >= state.rules.maxHouses) return { ok: false, error: "This property is fully developed." };
-        const group = groupSpaces(space.group).map((entry) => propertyOf(state, entry.id).houses);
+        const group = stateGroupSpaces(state, space.group).map((entry) => propertyOf(state, entry.id).houses);
         if (property.houses > Math.min(...group)) return { ok: false, error: "Build evenly across the colour group." };
         const cost = buildCostFor(state, space.id);
-        if (player.money < cost) return { ok: false, error: "Not enough cash to build." };
+        if (getPlayerMoney(state, player) < cost) return { ok: false, error: "Not enough cash to build." };
         const bankHouses = state.properties.reduce((total, entry) => total + (entry.houses >= 1 && entry.houses <= 4 ? entry.houses : 0), 0);
         const bankHotels = state.properties.reduce((total, entry) => total + (entry.houses >= 5 ? 1 : 0), 0);
         if (property.houses === 4) {
@@ -818,7 +1050,7 @@ export function applyAction(
         } else if (bankHouses >= state.rules.bankHouses) {
           return { ok: false, error: "The bank has no houses left." };
         }
-        player.money -= cost;
+        addPlayerMoney(state, player, -cost);
         property.houses += 1;
         pushEvent(state, {
           type: "build",
@@ -833,12 +1065,12 @@ export function applyAction(
       if (action.type === "sell-house") {
         if (property.houses <= 0) return { ok: false, error: "There is nothing to sell here." };
         if (space.group) {
-          const group = groupSpaces(space.group).map((entry) => propertyOf(state, entry.id).houses);
+          const group = stateGroupSpaces(state, space.group).map((entry) => propertyOf(state, entry.id).houses);
           if (property.houses < Math.max(...group)) return { ok: false, error: "Sell evenly across the colour group." };
         }
         property.houses -= 1;
         const refund = Math.floor((space.houseCost ?? 0) / 2);
-        player.money += refund;
+        addPlayerMoney(state, player, refund);
         pushEvent(state, {
           type: "sell",
           message: `${player.name} sold a building on ${space.name} for $${refund}.`,
@@ -855,7 +1087,7 @@ export function applyAction(
         if (space.group && groupHasBuildings(state, space.group)) return { ok: false, error: "Sell all buildings in this colour group first." };
         const value = Math.floor(propertyValue(state, space.id) / 2);
         property.mortgaged = true;
-        player.money += value;
+        addPlayerMoney(state, player, value);
         pushEvent(state, {
           type: "mortgage",
           message: `${player.name} mortgaged ${space.name} for $${value}.`,
@@ -868,8 +1100,8 @@ export function applyAction(
 
       if (!property.mortgaged) return { ok: false, error: "That property is not mortgaged." };
       const cost = Math.ceil(propertyValue(state, space.id) * 0.55);
-      if (player.money < cost) return { ok: false, error: "Not enough cash to lift this mortgage." };
-      player.money -= cost;
+      if (getPlayerMoney(state, player) < cost) return { ok: false, error: "Not enough cash to lift this mortgage." };
+      addPlayerMoney(state, player, -cost);
       property.mortgaged = false;
       pushEvent(state, {
         type: "unmortgage",
@@ -891,8 +1123,8 @@ export function applyAction(
       if (target.bankrupt) return { ok: false, error: "That player is no longer active." };
       const offerCash = Math.max(0, Math.round(action.offerCash));
       const requestCash = Math.max(0, Math.round(action.requestCash));
-      if (offerCash > player.money) return { ok: false, error: "You cannot offer more cash than you hold." };
-      if (requestCash > target.money) return { ok: false, error: "That player cannot afford the cash request." };
+      if (getPlayerMoney(state, player) < offerCash) return { ok: false, error: "You cannot offer more cash than you hold." };
+      if (getPlayerMoney(state, target) < requestCash) return { ok: false, error: "That player cannot afford the cash request." };
       const unique = (values: number[]) => [...new Set(values)];
       const offerProperties = unique(action.offerProperties);
       const requestProperties = unique(action.requestProperties);
@@ -900,13 +1132,13 @@ export function applyAction(
         return { ok: false, error: "Add cash or properties to the trade." };
       }
       for (const spaceId of offerProperties) {
-        const space = spaceAt(spaceId);
+        const space = stateSpaceAt(state, spaceId);
         if (!isOwnable(space) || !ownsProperty(state, player.id, spaceId)) return { ok: false, error: `You do not own ${space.name}.` };
         if (propertyOf(state, spaceId).mortgaged) return { ok: false, error: `${space.name} is mortgaged and cannot be traded.` };
         if (space.group && groupHasBuildings(state, space.group)) return { ok: false, error: `Sell buildings in the ${space.name} group first.` };
       }
       for (const spaceId of requestProperties) {
-        const space = spaceAt(spaceId);
+        const space = stateSpaceAt(state, spaceId);
         if (!isOwnable(space) || !ownsProperty(state, target.id, spaceId)) return { ok: false, error: `${target.name} does not own ${space.name}.` };
         if (propertyOf(state, spaceId).mortgaged) return { ok: false, error: `${space.name} is mortgaged and cannot be traded.` };
         if (space.group && groupHasBuildings(state, space.group)) return { ok: false, error: `Sell buildings in the ${space.name} group first.` };
@@ -939,17 +1171,17 @@ export function applyAction(
         const offerProperties = state.trade.offerProperties;
         const requestProperties = state.trade.requestProperties;
         const { offerCash, requestCash } = state.trade;
-        if (offerCash > offering.money || requestCash > player.money) return { ok: false, error: "Cash changed hands — trade is no longer valid." };
+        if (getPlayerMoney(state, offering) < offerCash || getPlayerMoney(state, player) < requestCash) return { ok: false, error: "Cash changed hands — trade is no longer valid." };
         for (const spaceId of offerProperties) {
           if (!ownsProperty(state, offering.id, spaceId)) return { ok: false, error: "Assets changed hands — trade is no longer valid." };
         }
         for (const spaceId of requestProperties) {
           if (!ownsProperty(state, player.id, spaceId)) return { ok: false, error: "Assets changed hands — trade is no longer valid." };
         }
-        offering.money -= offerCash;
-        player.money += offerCash;
-        player.money -= requestCash;
-        offering.money += requestCash;
+        addPlayerMoney(state, offering, -offerCash);
+        addPlayerMoney(state, player, offerCash);
+        addPlayerMoney(state, player, -requestCash);
+        addPlayerMoney(state, offering, requestCash);
         for (const spaceId of offerProperties) propertyOf(state, spaceId).ownerId = player.id;
         for (const spaceId of requestProperties) propertyOf(state, spaceId).ownerId = offering.id;
         pushEvent(state, {
@@ -986,19 +1218,19 @@ export function applyAction(
           return { ok: false, error: "You hold the highest bid — wait for rivals or the timer." };
         }
         auction.passed.push(player.id);
-        pushEvent(state, { type: "auction", message: `${player.name} passes on ${spaceAt(auction.spaceId).name}.`, playerId: player.id });
+        pushEvent(state, { type: "auction", message: `${player.name} passes on ${stateSpaceAt(state, auction.spaceId).name}.`, playerId: player.id });
       } else {
         const amount = Math.round(action.amount);
         const minimum = Math.max(auction.startingBid, auction.currentBid + 10);
         if (amount < minimum) return { ok: false, error: `Bid at least $${minimum}.` };
-        if (amount > player.money) return { ok: false, error: "You cannot bid more than your cash." };
+        if (getPlayerMoney(state, player) < amount) return { ok: false, error: "You cannot bid more than your cash." };
         if (auction.currentBidderId === player.id) return { ok: false, error: "You already hold the highest bid." };
         auction.currentBid = amount;
         auction.currentBidderId = player.id;
         auction.deadline = ctx.now + state.rules.auctionSeconds * 1000;
         pushEvent(state, {
           type: "auction",
-          message: `${player.name} bids $${amount} for ${spaceAt(auction.spaceId).name}.`,
+          message: `${player.name} bids $${amount} for ${stateSpaceAt(state, auction.spaceId).name}.`,
           playerId: player.id,
           amount,
           spaceId: auction.spaceId,
@@ -1019,8 +1251,8 @@ export function applyAction(
       if (!canManage(state)) return { ok: false, error: "Finish the pending action first." };
       const offer = state.world.offers.find((entry) => entry.id === action.offerId);
       if (!offer) return { ok: false, error: "That investment is no longer available." };
-      if (player.money < offer.cost) return { ok: false, error: "Not enough cash for that investment." };
-      player.money -= offer.cost;
+      if (getPlayerMoney(state, player) < offer.cost) return { ok: false, error: "Not enough cash for that investment." };
+      addPlayerMoney(state, player, -offer.cost);
       state.world.offers = state.world.offers.filter((entry) => entry.id !== offer.id);
       state.world.investments.push({
         id: `inv-${eventId()}`,
@@ -1081,7 +1313,7 @@ function applyWorldRepairs(state: GameState, event: ActiveWorldEvent): void {
     const bill = property.houses >= 5 ? event.repair!.perHotel : property.houses * event.repair!.perHouse;
     pushEvent(state, {
       type: "world",
-      message: `${owner.name} pays $${bill} of ${event.name} repairs on ${spaceAt(property.spaceId).name}.`,
+      message: `${owner.name} pays $${bill} of ${event.name} repairs on ${stateSpaceAt(state, property.spaceId).name}.`,
       playerId: owner.id,
       amount: bill,
       spaceId: property.spaceId,

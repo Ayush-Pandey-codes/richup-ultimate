@@ -25,6 +25,7 @@ interface SettingsState {
   maxPlayers: number;
   isPrivate: boolean;
   mode: string;
+  boardMap: string;
   startingMoney: number;
   goSalary: number;
   auctionsEnabled: boolean;
@@ -82,6 +83,7 @@ export default function RoomClient({
         maxPlayers: room.maxPlayers,
         isPrivate: room.isPrivate,
         mode: room.mode,
+        boardMap: room.rules.boardMap,
         startingMoney: room.rules.startingMoney,
         goSalary: room.rules.goSalary,
         auctionsEnabled: room.rules.auctionsEnabled,
@@ -126,6 +128,7 @@ export default function RoomClient({
           isPrivate: settings.isPrivate,
           mode: settings.mode,
           rules: {
+            boardMap: settings.boardMap,
             startingMoney: settings.startingMoney,
             goSalary: settings.goSalary,
             auctionsEnabled: settings.auctionsEnabled,
@@ -382,6 +385,16 @@ export default function RoomClient({
                         <option value="long">Long</option>
                         <option value="expanded">Expanded</option>
                         <option value="world-chaos">World Chaos</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="setting-board" className="label">Board Map</label>
+                      <select id="setting-board" className="input" value={settings.boardMap} onChange={(event) => setSettings({ ...settings, boardMap: event.target.value })}>
+                        <option value="classic">Classic</option>
+                        <option value="world">World Tour</option>
+                        <option value="death-valley">Death Valley</option>
+                        <option value="lucky-wheel">Lucky Wheel</option>
+                        <option value="world-wonders">World Wonders</option>
                       </select>
                     </div>
                     <div>

@@ -38,6 +38,8 @@ export interface BoardSpace {
   tax?: number;
 }
 
+import type { BoardMapKey } from "./board";
+
 export type GameMode = "classic" | "quick" | "long" | "expanded" | "world-chaos";
 
 export interface GameRules {
@@ -58,6 +60,11 @@ export interface GameRules {
   worldEventsEnabled: boolean;
   eventFrequencyLoops: number;
   investmentsEnabled: boolean;
+  /** Board map selection. */
+  boardMap: BoardMapKey;
+  /** Teams configuration. */
+  teamsEnabled: boolean;
+  teamCount: number;
 }
 
 export const BASE_RULES: GameRules = {
@@ -77,6 +84,9 @@ export const BASE_RULES: GameRules = {
   worldEventsEnabled: true,
   eventFrequencyLoops: 5,
   investmentsEnabled: false,
+  boardMap: "classic",
+  teamsEnabled: false,
+  teamCount: 2,
 };
 
 export const MODE_RULES: Record<GameMode, GameRules> = {
@@ -147,6 +157,8 @@ export interface PlayerState {
   /** Completed board loops — drives the Living World clock. */
   laps: number;
   order: number;
+  /** Team assignment (0-indexed) for teams mode. */
+  teamId?: number;
 }
 
 export interface PropertyState {
@@ -208,6 +220,14 @@ export interface GameEvent {
   to?: number;
 }
 
+export interface TeamState {
+  id: number;
+  name: string;
+  color: string;
+  money: number;
+  members: string[]; // player ids
+}
+
 export interface GameState {
   id: string;
   mode: GameMode;
@@ -233,6 +253,9 @@ export interface GameState {
   turnDeadline: number;
   createdAt: number;
   updatedAt: number;
+  /** Teams mode state. */
+  teams: TeamState[];
+  currentTeamIndex: number;
 }
 
 export type GameAction =

@@ -1,10 +1,9 @@
 "use client";
 
-import { memo } from "react";
+import { memo, useState, useMemo } from "react";
 import { motion, useReducedMotion } from "framer-motion";
-import { BOARD, GROUP_COLORS, tileGridPosition } from "@/lib/game/board";
-import { spaceAt } from "@/lib/game/board";
-import type { BoardSpace, GameState, PropertyState } from "@/lib/game/types";
+import { BOARD, GROUP_COLORS, tileGridPosition, getBoard, spaceAt, isOwnable, groupSpaces } from "@/lib/game/board";
+import type { BoardSpace, GameState, PropertyState, ColorGroup } from "@/lib/game/types";
 
 export const PLAYER_COLORS = ["#4ade80", "#38bdf8", "#a78bfa", "#fbbf24", "#fb7185", "#fb923c", "#22d3ee", "#f472b6"];
 
@@ -32,6 +31,7 @@ const Tile = memo(function Tile({
   state,
   selected,
   affected,
+  hovered,
   onSelect,
 }: {
   space: BoardSpace;
@@ -39,6 +39,7 @@ const Tile = memo(function Tile({
   state: GameState;
   selected: boolean;
   affected: boolean;
+  hovered: boolean;
   onSelect: (id: number) => void;
 }) {
   const group = space.group ? GROUP_COLORS[space.group] : null;
@@ -56,8 +57,17 @@ const Tile = memo(function Tile({
       onClick={() => onSelect(space.id)}
       aria-label={affected ? `${label}, affected by an active world event` : label}
       aria-pressed={selected}
-      className={`tile ${selected ? "tile-selected" : ""} ${corner ? "bg-panel2" : ""}`}
-      style={{ gridRow: row, gridColumn: col, borderColor: owner ?? undefined, boxShadow: affected ? "inset 0 0 0 1px rgba(56,189,248,0.55)" : undefined }}
+      className={`tile ${selected ? "tile-selected" : ""} ${corner ? "bg-panel2" : ""} ${hovered ? "ring-2 ring-gold/60 scale-[1.02] z-10" : ""}`}
+      style={{
+        gridRow: row,
+        gridColumn: col,
+        borderColor: owner ?? undefined,
+        boxShadow: affected
+          ? "inset 0 0 0 1px rgba(56,189,248,0.55)"
+          : hovered
+          ? "0 0 12px rgba(251,191,36,0.4), 0 0 24px rgba(251,191,36,0.2)"
+          : undefined,
+      }}
     >
       {group ? (
         <span className="w-full shrink-0 rounded-t-[2px]" style={{ background: group.bg, height: corner ? 6 : 5 }} aria-hidden="true" />
@@ -118,21 +128,39 @@ export default function GameBoard({
   selected,
   affected = [],
   onSelect,
+  optimisticDice,
+  hoveredPlayerId,
+  onHoverPlayer,
 }: {
   state: GameState;
   selected: number | null;
   affected?: number[];
   onSelect: (id: number) => void;
+  optimisticDice?: [number, number] | null;
+  hoveredPlayerId?: string | null;
+  onHoverPlayer?: (playerId: string | null) => void;
 }) {
   const affectedSet = new Set(affected);
   const reduceMotion = useReducedMotion();
   const active = state.players[state.currentPlayerIndex];
   const tokens = state.players.filter((player) => !player.bankrupt);
+  const [localHoveredPlayerId, setLocalHoveredPlayerId] = useState<string | null>(null);
+  const effectiveHoveredPlayerId = hoveredPlayerId ?? localHoveredPlayerId;
+  const hoveredProperties = useMemo(() => {
+    if (!effectiveHoveredPlayerId) return new Set<number>();
+    return new Set(
+      state.properties
+        .filter((p) => p.ownerId === effectiveHoveredPlayerId)
+        .map((p) => p.spaceId)
+    );
+  }, [state.properties, effectiveHoveredPlayerId]);
+
+  const currentBoard = useMemo(() => getBoard(state.rules.boardMap), [state.rules.boardMap]);
 
   return (
     <div className="board-shell relative w-full select-none p-1.5 sm:p-2.5">
       <div className="grid aspect-square w-full grid-cols-11 grid-rows-11 gap-[2px] sm:gap-[3px]">
-        {BOARD.map((space) => (
+        {currentBoard.map((space) => (
           <Tile
             key={space.id}
             space={space}
@@ -140,6 +168,7 @@ export default function GameBoard({
             state={state}
             selected={selected === space.id}
             affected={affectedSet.has(space.id)}
+            hovered={hoveredProperties.has(space.id)}
             onSelect={onSelect}
           />
         ))}
@@ -152,8 +181,8 @@ export default function GameBoard({
             <span className="chip py-0.5 text-[9px] sm:text-[10px]">Turn {state.turn}</span>
           </div>
           <div className="flex items-center gap-2">
-            <Dice value={state.dice?.[0] ?? null} rolling={Boolean(state.dice)} />
-            <Dice value={state.dice?.[1] ?? null} rolling={Boolean(state.dice)} />
+            <Dice value={optimisticDice?.[0] ?? state.dice?.[0] ?? null} rolling={Boolean(optimisticDice ?? state.dice)} />
+            <Dice value={optimisticDice?.[1] ?? state.dice?.[1] ?? null} rolling={Boolean(optimisticDice ?? state.dice)} />
           </div>
           <p className="max-w-[85%] text-[9px] font-semibold uppercase tracking-[0.16em] text-muted sm:text-[10px]">
             {state.phase.replaceAll("_", " ").toLowerCase()}
@@ -166,7 +195,7 @@ export default function GameBoard({
           <p className="hidden text-[10px] text-muted sm:block">
             Round {state.round} · {tokens.length} players in
           </p>
-        </div>
+          </div>
       </div>
 
       <div className="pointer-events-none absolute inset-1.5 sm:inset-2.5" aria-hidden="true">
@@ -187,12 +216,14 @@ export default function GameBoard({
               animate={{ left: `${left}%`, top: `${top}%` }}
               transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 190, damping: 22 }}
               style={{ zIndex: isActive ? 20 : 10 }}
+              onMouseEnter={() => onHoverPlayer?.(player.id)}
+              onMouseLeave={() => onHoverPlayer?.(null)}
             >
-              <span
-                className={`token ${isActive ? "pulse-ring" : ""}`}
-                style={{ borderColor: color, boxShadow: isActive ? `0 0 0 2px ${color}55, 0 4px 10px rgba(0,0,0,0.6)` : undefined }}
-                title={`${player.name} on ${spaceAt(player.position).name}`}
-              >
+            <span
+              className={`token ${isActive ? "pulse-ring" : ""}`}
+              style={{ borderColor: color, boxShadow: isActive ? `0 0 0 2px ${color}55, 0 4px 10px rgba(0,0,0,0.6)` : undefined }}
+              title={`${player.name} on ${spaceAt(currentBoard, player.position).name}`}
+            >
                 {player.avatar}
               </span>
             </motion.div>

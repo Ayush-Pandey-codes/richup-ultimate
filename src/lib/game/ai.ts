@@ -1,5 +1,4 @@
-import { spaceAt, groupSpaces } from "./board";
-import { applyAction, currentPlayer, propertyOf, rentFor } from "./engine";
+import { propertyOf, rentFor, stateSpaceAt, stateGroupSpaces, applyAction, currentPlayer } from "./engine";
 import type { AiDifficulty, EngineContext, GameAction, GameState, PlayerState } from "./types";
 
 const RESERVE: Record<AiDifficulty, number> = { easy: 60, medium: 220, hard: 380 };
@@ -9,24 +8,24 @@ function difficulty(player: PlayerState): AiDifficulty {
   return player.aiDifficulty ?? "medium";
 }
 
-function groupCount(state: GameState, playerId: string, group: Parameters<typeof groupSpaces>[0]): number {
-  return groupSpaces(group).filter((space) => propertyOf(state, space.id).ownerId === playerId).length;
+function groupCount(state: GameState, playerId: string, group: Parameters<typeof stateGroupSpaces>[1]): number {
+  return stateGroupSpaces(state, group).filter((space) => propertyOf(state, space.id).ownerId === playerId).length;
 }
 
 /** Rough economic value used for purchases, trades and auctions. */
 export function propertyValue(state: GameState, playerId: string, spaceId: number): number {
-  const space = spaceAt(spaceId);
+  const space = stateSpaceAt(state, spaceId);
   const price = space.price ?? 0;
   if (!space.group) return space.type === "railroad" ? price * 1.15 : price * 0.9;
   const owned = groupCount(state, playerId, space.group);
-  const total = groupSpaces(space.group).length;
+  const total = stateGroupSpaces(state, space.group).length;
   if (owned === total - 1) return price * 1.6;
   if (owned > 0) return price * 1.2;
   return price * 0.9;
 }
 
 function bidCap(state: GameState, player: PlayerState, spaceId: number): number {
-  const space = spaceAt(spaceId);
+  const space = stateSpaceAt(state, spaceId);
   const base = space.price ?? 0;
   const factor = RISK[difficulty(player)];
   const cap = Math.min(player.money * factor, base * (difficulty(player) === "hard" ? 1.15 : 0.95));
@@ -36,7 +35,7 @@ function bidCap(state: GameState, player: PlayerState, spaceId: number): number 
 function choosePurchase(state: GameState, player: PlayerState): GameAction {
   const spaceId = state.pendingPurchase;
   if (spaceId === null) return { type: "decline" };
-  const price = spaceAt(spaceId).price ?? 0;
+  const price = stateSpaceAt(state, spaceId).price ?? 0;
   const value = propertyValue(state, player.id, spaceId);
   const reserve = RESERVE[difficulty(player)];
   const wantsIt = value >= price || player.money - price >= reserve * 2;
@@ -57,20 +56,20 @@ function chooseBuild(state: GameState, player: PlayerState): GameAction | null {
   if (player.money < 400) return null;
   const candidates = state.properties
     .filter((property) => {
-      const space = spaceAt(property.spaceId);
+      const space = stateSpaceAt(state, property.spaceId);
       if (space.type !== "property" || !space.group) return false;
       if (property.ownerId !== player.id) return false;
       if (property.houses >= state.rules.maxHouses) return false;
-      if (!groupSpaces(space.group).every((entry) => propertyOf(state, entry.id).ownerId === player.id)) return false;
-      if (groupSpaces(space.group).some((entry) => propertyOf(state, entry.id).mortgaged)) return false;
-      const group = groupSpaces(space.group).map((entry) => propertyOf(state, entry.id).houses);
+      if (!stateGroupSpaces(state, space.group).every((entry) => propertyOf(state, entry.id).ownerId === player.id)) return false;
+      if (stateGroupSpaces(state, space.group).some((entry) => propertyOf(state, entry.id).mortgaged)) return false;
+      const group = stateGroupSpaces(state, space.group).map((entry) => propertyOf(state, entry.id).houses);
       return property.houses === Math.min(...group);
     })
-    .sort((a, b) => (spaceAt(b.spaceId).price ?? 0) - (spaceAt(a.spaceId).price ?? 0));
+    .sort((a, b) => (stateSpaceAt(state, b.spaceId).price ?? 0) - (stateSpaceAt(state, a.spaceId).price ?? 0));
 
   const target = candidates[0];
   if (!target) return null;
-  const cost = spaceAt(target.spaceId).houseCost ?? 0;
+  const cost = stateSpaceAt(state, target.spaceId).houseCost ?? 0;
   const cushion = RESERVE[difficulty(player)] + 150;
   if (player.money - cost < cushion) return null;
   return { type: "build", spaceId: target.spaceId };
@@ -80,7 +79,7 @@ function chooseMortgage(state: GameState, player: PlayerState): GameAction | nul
   if (player.money > 150) return null;
   const candidate = state.properties
     .filter((property) => property.ownerId === player.id && !property.mortgaged && property.houses === 0)
-    .sort((a, b) => (spaceAt(a.spaceId).price ?? 0) - (spaceAt(b.spaceId).price ?? 0))[0];
+    .sort((a, b) => (stateSpaceAt(state, a.spaceId).price ?? 0) - (stateSpaceAt(state, b.spaceId).price ?? 0))[0];
   if (!candidate) return null;
   return { type: "mortgage", spaceId: candidate.spaceId };
 }
@@ -108,12 +107,12 @@ function maybeStartTrade(state: GameState, player: PlayerState): GameAction | nu
   if (state.trade) return null;
   const groups = new Set(
     state.properties
-      .filter((property) => property.ownerId === player.id && spaceAt(property.spaceId).group)
-      .map((property) => spaceAt(property.spaceId).group),
+      .filter((property) => property.ownerId === player.id && stateSpaceAt(state, property.spaceId).group)
+      .map((property) => stateSpaceAt(state, property.spaceId).group),
   );
   for (const group of groups) {
     if (!group) continue;
-    const spaces = groupSpaces(group);
+    const spaces = stateGroupSpaces(state, group);
     if (groupCount(state, player.id, group) !== spaces.length - 1) continue;
     const missing = spaces.find((space) => propertyOf(state, space.id).ownerId !== player.id);
     if (!missing) continue;
