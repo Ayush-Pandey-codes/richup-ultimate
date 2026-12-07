@@ -159,6 +159,13 @@ export interface PlayerState {
   order: number;
   /** Team assignment (0-indexed) for teams mode. */
   teamId?: number;
+  /** Disconnection tracking. */
+  disconnectedAt?: number;
+  isDisconnected?: boolean;
+  /** Internal flag for disconnect warning event. */
+  _disconnectWarned?: boolean;
+  /** Internal flag for turn timeout warning. */
+  _turnWarned?: boolean;
 }
 
 export interface PropertyState {
@@ -280,7 +287,8 @@ export type GameAction =
   | { type: "trade-respond"; accept: boolean }
   | { type: "trade-cancel" }
   | { type: "auction-bid"; amount: number | null }
-  | { type: "invest"; offerId: string };
+  | { type: "invest"; offerId: string }
+  | { type: "disconnect" };
 
 export interface EngineContext {
   now: number;

@@ -243,6 +243,62 @@ export const userEquipped = pgTable(
   ],
 );
 
+export const rateLimitBuckets = pgTable(
+  "rate_limit_buckets",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    key: varchar("key", { length: 128 }).notNull(),
+    count: integer("count").notNull().default(1),
+    resetAt: timestamp("reset_at", { withTimezone: true }).notNull(),
+    blockedUntil: timestamp("blocked_until", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("rate_limit_buckets_key_idx").on(table.key),
+    index("rate_limit_buckets_reset_idx").on(table.resetAt),
+  ],
+);
+
+export const suspiciousActivity = pgTable(
+  "suspicious_activity",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ip: varchar("ip", { length: 45 }).notNull(),
+    userAgent: text("user_agent").notNull(),
+    type: varchar("type", { length: 32 }).notNull(),
+    details: jsonb("details"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("suspicious_activity_ip_idx").on(table.ip),
+    index("suspicious_activity_created_idx").on(table.createdAt),
+    index("suspicious_activity_type_idx").on(table.type),
+  ],
+);
+
+export const customGames = pgTable(
+  "custom_games",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: varchar("name", { length: 60 }).notNull(),
+    description: text("description"),
+    rules: jsonb("rules").$type<GameRules>().notNull(),
+    boardMap: varchar("board_map", { length: 32 }).notNull().default("classic"),
+    isPublic: boolean("is_public").notNull().default(false),
+    maxPlayers: integer("max_players").notNull().default(8),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("custom_games_owner_idx").on(table.ownerId),
+    index("custom_games_public_idx").on(table.isPublic),
+  ],
+);
+
 export type UserRow = typeof users.$inferSelect;
 export type RoomRow = typeof rooms.$inferSelect;
 export type RoomPlayerRow = typeof roomPlayers.$inferSelect;
@@ -250,3 +306,6 @@ export type GameRow = typeof games.$inferSelect;
 export type CosmeticItemRow = typeof cosmeticItems.$inferSelect;
 export type UserCosmeticRow = typeof userCosmetics.$inferSelect;
 export type UserEquippedRow = typeof userEquipped.$inferSelect;
+export type RateLimitBucketRow = typeof rateLimitBuckets.$inferSelect;
+export type SuspiciousActivityRow = typeof suspiciousActivity.$inferSelect;
+export type CustomGameRow = typeof customGames.$inferSelect;

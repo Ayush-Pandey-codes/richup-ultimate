@@ -1,13 +1,24 @@
-import { jsonError, jsonOk, rateLimit, readJson, requireUser } from "@/lib/api";
+import { jsonError, jsonOk, standardRateLimit, readJson, requireUser, securityHeaders } from "@/lib/api";
 import { quickMatch } from "@/lib/room-service";
 import { modeSchema } from "@/lib/game/validation";
 
 export const dynamic = "force-dynamic";
 
+function withSecurity(response: Response): Response {
+  const headers = securityHeaders();
+  Object.entries(headers).forEach(([key, value]) => {
+    response.headers.set(key, value);
+  });
+  return response;
+}
+
 export async function POST(request: Request) {
   const auth = await requireUser();
-  if ("error" in auth) return auth.error;
-  if (!rateLimit(`matchmaking:${auth.user.id}`, 10, 30_000)) return jsonError("Too many matchmaking attempts.", 429);
+  if ("error" in auth) return withSecurity(auth.error);
+  
+  const rateLimitResult = await standardRateLimit(request);
+  if (!rateLimitResult.allowed) return withSecurity(jsonError(`Too many matchmaking attempts. Please wait ${rateLimitResult.retryAfter} seconds.`, 429));
+  
   const body = await readJson(request);
   const parsed = modeSchema.safeParse(body?.mode ?? "classic");
   if (!parsed.success) return jsonError("Unknown game mode.");

@@ -203,6 +203,22 @@ export default function GameClient({
     return () => clearInterval(timer);
   }, []);
 
+  // Send disconnect action when user closes tab/navigates away
+  useEffect(() => {
+    const handleBeforeUnload = async () => {
+      if (state.phase === "FINISHED") return;
+      try {
+        // Use sendBeacon for reliability on unload
+        const body = JSON.stringify({ action: { type: "disconnect" } });
+        navigator.sendBeacon(`/api/games/${gameId}/action`, body);
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [gameId, state.phase]);
+
   const send = useCallback(
     async (action: GameAction) => {
       setBusy(true);
@@ -325,6 +341,11 @@ export default function GameClient({
                     </span>
                     <div className="min-w-0">
                       <p className="truncate text-xs font-bold text-white">
+                        <span
+                          className="inline-block w-2 h-2 rounded-full mr-1.5"
+                          style={{ background: playerColor(state, player.id) }}
+                          aria-hidden="true"
+                        />
                         {player.name}
                         {player.id === viewerId ? <span className="ml-1 text-[9px] text-mint">you</span> : null}
                       </p>
@@ -569,17 +590,25 @@ export default function GameClient({
             <div className="scroll-thin max-h-[360px] min-h-[280px] flex-1 overflow-y-auto p-3">
               {tab === "feed" ? (
                 <ol className="space-y-2" aria-label="Activity feed">
-                  {[...state.events].reverse().map((event) => (
-                    <li key={event.id} className="flex gap-2 rounded-lg px-2 py-1.5 text-xs text-slate-300 odd:bg-white/[0.02]">
-                      <span className="mt-0.5 shrink-0 text-[10px] text-muted">
-                        {event.type === "victory" ? "🏆" : event.type === "rent" ? "💸" : event.type === "auction" ? "🔨" : "•"}
-                      </span>
-                      <span>
-                        {event.message}
-                        {event.amount && !event.message.includes("$") ? <span className="ml-1 font-mono text-mint">{formatMoney(event.amount)}</span> : null}
-                      </span>
-                    </li>
-                  ))}
+                  {[...state.events].reverse().map((event) => {
+                    const player = event.playerId ? state.players.find((p) => p.id === event.playerId) : null;
+                    const pColor = player ? playerColor(state, player.id) : "#94a3b8";
+                    return (
+                      <li key={event.id} className="flex gap-2 rounded-lg px-2 py-1.5 text-xs text-slate-300 odd:bg-white/[0.02]">
+                        {player ? (
+                          <span className="w-2 h-2 rounded-full mt-1.5 shrink-0" style={{ background: pColor }} aria-hidden="true" title={player.name} />
+                        ) : (
+                          <span className="mt-0.5 shrink-0 text-[10px] text-muted">
+                            {event.type === "victory" ? "🏆" : event.type === "rent" ? "💸" : event.type === "auction" ? "🔨" : "•"}
+                          </span>
+                        )}
+                        <span>
+                          {event.message}
+                          {event.amount && !event.message.includes("$") ? <span className="ml-1 font-mono text-mint">{formatMoney(event.amount)}</span> : null}
+                        </span>
+                      </li>
+                    );
+                  })}
                   {state.events.length === 0 ? <li className="text-xs text-muted">No events yet.</li> : null}
                 </ol>
               ) : tab === "chat" ? (
@@ -1049,12 +1078,14 @@ function DeedsPanel({
       {deeds.map((property) => {
         const space = spaceAt(board, property.spaceId);
         const group = space.group ? GROUP_COLORS[space.group] : null;
+        const ownerColor = playerColor(state, property.ownerId ?? "");
         return (
-          <li key={property.spaceId} className="rounded-lg border border-line bg-ink/60 p-2">
+          <li key={property.spaceId} className="rounded-lg border border-line bg-ink/60 p-2" style={{ borderColor: ownerColor }}>
             <div className="flex items-center justify-between gap-2">
               <button type="button" onClick={() => onSelect(space.id)} className="flex min-w-0 items-center gap-1.5 text-left">
                 <span className="h-3 w-3 shrink-0 rounded-sm" style={{ background: group?.bg ?? "#64748b" }} aria-hidden="true" />
                 <span className="truncate text-xs font-semibold text-white">{space.short}</span>
+                <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: ownerColor }} aria-hidden="true" title="Your property" />
               </button>
               <span className="shrink-0 text-[10px] text-muted">
                 {property.mortgaged ? "Mortgaged" : property.houses >= 5 ? "Hotel" : property.houses ? `${property.houses}🏠` : "Vacant"}

@@ -35,7 +35,7 @@ function eventId(): string {
   return `e${eventSeq.toString(36)}`;
 }
 
-function pushEvent(state: GameState, event: Omit<GameEvent, "id" | "at">): void {
+export function pushEvent(state: GameState, event: Omit<GameEvent, "id" | "at">): void {
   state.events.push({ ...event, id: eventId(), at: state.updatedAt });
   if (state.events.length > 120) state.events.splice(0, state.events.length - 120);
 }
@@ -1271,6 +1271,13 @@ export function applyAction(
         playerId: player.id,
         amount: offer.cost,
       });
+      break;
+    }
+
+    case "disconnect": {
+      player.isDisconnected = true;
+      player.disconnectedAt = ctx.now;
+      pushEvent(state, { type: "system", message: `${player.name} has disconnected.`, playerId: player.id });
       break;
     }
 

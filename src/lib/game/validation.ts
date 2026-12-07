@@ -27,6 +27,7 @@ const actionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("trade-cancel") }),
   z.object({ type: z.literal("auction-bid"), amount: cash.nullable() }),
   z.object({ type: z.literal("invest"), offerId: z.string().min(1).max(80) }),
+  z.object({ type: z.literal("disconnect") }),
 ]);
 
 export function parseGameAction(payload: unknown): GameAction | null {

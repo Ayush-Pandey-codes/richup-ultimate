@@ -48,7 +48,10 @@ export async function POST(request: Request, ctx: Ctx) {
   const auth = await requireUser();
   if ("error" in auth) return withSecurity(auth.error);
   const { code } = await ctx.params;
-  if (!strictRateLimit(`room:${code}:${auth.user.id}`, 30, 10_000)) return withSecurity(jsonError("Slow down a moment.", 429));
+  
+  const rateLimitResult = await strictRateLimit(request);
+  if (!rateLimitResult.allowed) return withSecurity(jsonError(`Slow down a moment. Please wait ${rateLimitResult.retryAfter} seconds.`, 429));
+  
   const body = await readJson(request);
   const parsed = postSchema.safeParse(body);
   if (!parsed.success) return withSecurity(jsonError("Unsupported room action."));
@@ -89,7 +92,10 @@ export async function PATCH(request: Request, ctx: Ctx) {
   const auth = await requireUser();
   if ("error" in auth) return withSecurity(auth.error);
   const { code } = await ctx.params;
-  if (!strictRateLimit(`room:settings:${code}:${auth.user.id}`, 10, 10_000)) return withSecurity(jsonError("Slow down a moment.", 429));
+  
+  const rateLimitResult = await strictRateLimit(request);
+  if (!rateLimitResult.allowed) return withSecurity(jsonError(`Slow down a moment. Please wait ${rateLimitResult.retryAfter} seconds.`, 429));
+  
   const body = await readJson(request);
   const parsed = createRoomSchema.safeParse(body ?? {});
   if (!parsed.success) return withSecurity(jsonError(parsed.error.issues[0]?.message ?? "Invalid settings."));

@@ -1,4 +1,4 @@
-import { jsonError, jsonOk, strictRateLimit, readJson, requireUser, securityHeaders } from "@/lib/api";
+import { jsonError, jsonOk, gameActionRateLimit, readJson, requireUser, securityHeaders } from "@/lib/api";
 import { performGameAction } from "@/lib/game-service";
 import { parseGameAction } from "@/lib/game/validation";
 
@@ -16,7 +16,10 @@ export async function POST(request: Request, ctx: { params: Promise<{ id: string
   const auth = await requireUser();
   if ("error" in auth) return withSecurity(auth.error);
   const { id } = await ctx.params;
-  if (!strictRateLimit(`game:action:${auth.user.id}`, 50, 10_000)) return withSecurity(jsonError("Too many actions. Slow down.", 429));
+  
+  const rateLimitResult = await gameActionRateLimit(request);
+  if (!rateLimitResult.allowed) return withSecurity(jsonError(`Too many actions. Please wait ${rateLimitResult.retryAfter} seconds.`, 429));
+  
   const body = await readJson(request);
   const action = parseGameAction(body?.action);
   if (!action) return withSecurity(jsonError("Invalid action payload."));

@@ -16,7 +16,9 @@ function withSecurity(response: Response): Response {
 export async function POST(request: Request) {
   const auth = await requireUser();
   if ("error" in auth) return withSecurity(auth.error);
-  if (!strictRateLimit(`cosmetics:${auth.user.id}`, 15, 10_000)) return withSecurity(jsonError("Too many requests.", 429));
+  
+  const rateLimitResult = await strictRateLimit(request);
+  if (!rateLimitResult.allowed) return withSecurity(jsonError(`Too many requests. Please wait ${rateLimitResult.retryAfter} seconds.`, 429));
 
   const body = await readJson(request);
   const { action, cosmeticId } = body as { action: "purchase" | "equip" | "unequip"; cosmeticId?: string };

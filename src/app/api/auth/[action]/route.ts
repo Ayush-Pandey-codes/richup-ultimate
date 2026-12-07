@@ -13,7 +13,7 @@ import {
   toPublicUser,
   verifyPassword,
 } from "@/lib/auth";
-import { jsonError, jsonOk, rateLimit, readJson } from "@/lib/api";
+import { jsonError, jsonOk, authRateLimit, readJson, verifyTurnstile, trackSuspiciousActivity, securityHeaders } from "@/lib/api";
 import { credentialsSchema, loginSchema } from "@/lib/game/validation";
 
 export const dynamic = "force-dynamic";
@@ -27,30 +27,42 @@ function verificationUrl(token: string): string {
   return `${base}/api/auth/verify?token=${token}`;
 }
 
-export async function GET(_request: Request, ctx: Ctx) {
+function withSecurity(response: Response): Response {
+  const headers = securityHeaders();
+  Object.entries(headers).forEach(([key, value]) => {
+    response.headers.set(key, value);
+  });
+  return response;
+}
+
+export async function GET(request: Request, ctx: Ctx) {
   const { action } = await ctx.params;
   if (action === "me") {
     const user = await getCurrentUser();
-    return jsonOk({ user });
+    return withSecurity(jsonOk({ user }));
   }
   if (action === "verify") {
-    const requestUrl = new URL(_request.url);
+    const requestUrl = new URL(request.url);
     const token = requestUrl.searchParams.get("token");
-    if (!token) return jsonError("Missing verification token.");
+    if (!token) return withSecurity(jsonError("Missing verification token."));
     const rows = await db.select().from(users).where(eq(users.verificationToken, token)).limit(1);
     const user = rows[0];
-    if (!user) return jsonError("This verification link is invalid or already used.", 404);
+    if (!user) return withSecurity(jsonError("This verification link is invalid or already used.", 404));
     await db.update(users).set({ emailVerified: true, verificationToken: null }).where(eq(users.id, user.id));
     return Response.redirect(new URL("/profile?verified=1", process.env.APP_URL ?? requestUrl.origin));
   }
-  return jsonError("Unknown auth action.", 404);
+  return withSecurity(jsonError("Unknown auth action.", 404));
 }
 
 export async function POST(request: Request, ctx: Ctx) {
   const { action } = await ctx.params;
   const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "local";
-  if (!rateLimit(`auth:${ip}:${action}`, 20, 60_000)) {
-    return jsonError("Too many attempts. Please wait a minute.", 429);
+  
+  // Apply auth rate limit
+  const rateLimitResult = await authRateLimit(request);
+  if (!rateLimitResult.allowed) {
+    await trackSuspiciousActivity(request, "rate_limit_exceeded", { action, ip });
+    return withSecurity(jsonError(`Too many attempts. Please wait ${rateLimitResult.retryAfter} seconds.`, 429));
   }
 
   if (action === "guest") {
@@ -68,34 +80,44 @@ export async function POST(request: Request, ctx: Ctx) {
           .returning();
         const user = inserted[0];
         await issueSession(user.id);
-        return jsonOk({ user: toPublicUser(user) });
+        return withSecurity(jsonOk({ user: toPublicUser(user) }));
       } catch (error) {
         if (isUniqueViolation(error)) continue;
         throw error;
       }
     }
-    return jsonError("Could not create a guest session. Please retry.", 500);
+    return withSecurity(jsonError("Could not create a guest session. Please retry.", 500));
   }
 
   if (action === "logout") {
     await clearSession();
-    return jsonOk({ ok: true });
+    return withSecurity(jsonOk({ ok: true }));
   }
 
   const body = await readJson(request);
-  if (!body) return jsonError("Invalid request body.");
+  if (!body) return withSecurity(jsonError("Invalid request body."));
+
+  // Verify Turnstile for sensitive actions
+  const turnstileToken = body.turnstileToken as string | undefined;
+  if (["register", "upgrade", "login"].includes(action)) {
+    const verified = await verifyTurnstile(turnstileToken ?? null, ip);
+    if (!verified) {
+      await trackSuspiciousActivity(request, "invalid_token", { action, ip });
+      return withSecurity(jsonError("Security check failed. Please try again.", 400));
+    }
+  }
 
   if (action === "register" || action === "upgrade") {
     const parsed = credentialsSchema.safeParse(body);
     if (!parsed.success) {
-      return jsonError(parsed.error.issues[0]?.message ?? "Check your account details.");
+      return withSecurity(jsonError(parsed.error.issues[0]?.message ?? "Check your account details."));
     }
     const existingUser = await getCurrentUser();
     const token = randomBytes(24).toString("base64url");
     try {
       if (action === "upgrade") {
-        if (!existingUser) return jsonError("Start a guest session first.", 401);
-        if (!existingUser.isGuest) return jsonError("This account is already registered.", 409);
+        if (!existingUser) return withSecurity(jsonError("Start a guest session first.", 401));
+        if (!existingUser.isGuest) return withSecurity(jsonError("This account is already registered.", 409));
         const updated = await db
           .update(users)
           .set({
@@ -110,7 +132,7 @@ export async function POST(request: Request, ctx: Ctx) {
           .where(eq(users.id, existingUser.id))
           .returning();
         const user = updated[0];
-        return jsonOk({ user: toPublicUser(user), verifyUrl: EMAIL_DELIVERY === "manual" ? verificationUrl(token) : null });
+        return withSecurity(jsonOk({ user: toPublicUser(user), verifyUrl: EMAIL_DELIVERY === "manual" ? verificationUrl(token) : null }));
       }
       const inserted = await db
         .insert(users)
@@ -127,10 +149,11 @@ export async function POST(request: Request, ctx: Ctx) {
       const user = inserted[0];
       if (existingUser) await db.delete(sessions).where(eq(sessions.userId, existingUser.id));
       await issueSession(user.id);
-      return jsonOk({ user: toPublicUser(user), verifyUrl: EMAIL_DELIVERY === "manual" ? verificationUrl(token) : null });
+      return withSecurity(jsonOk({ user: toPublicUser(user), verifyUrl: EMAIL_DELIVERY === "manual" ? verificationUrl(token) : null }));
     } catch (error) {
       if (isUniqueViolation(error)) {
-        return jsonError("That username or email is already registered.", 409);
+        await trackSuspiciousActivity(request, "failed_signup", { action, ip, identifier: parsed.data.username });
+        return withSecurity(jsonError("That username or email is already registered.", 409));
       }
       throw error;
     }
@@ -138,7 +161,7 @@ export async function POST(request: Request, ctx: Ctx) {
 
   if (action === "login") {
     const parsed = loginSchema.safeParse(body);
-    if (!parsed.success) return jsonError("Enter your email or username and password.");
+    if (!parsed.success) return withSecurity(jsonError("Enter your email or username and password."));
     const identifier = parsed.data.identifier.toLowerCase();
     const rows = await db
       .select()
@@ -147,12 +170,13 @@ export async function POST(request: Request, ctx: Ctx) {
       .limit(1);
     const user = rows[0];
     if (!user || !(await verifyPassword(parsed.data.password, user.passwordHash))) {
-      return jsonError("Incorrect credentials.", 401);
+      await trackSuspiciousActivity(request, "failed_login", { action, ip, identifier });
+      return withSecurity(jsonError("Incorrect credentials.", 401));
     }
-    if (user.isGuest) return jsonError("This account has no password. Create a new account.", 400);
+    if (user.isGuest) return withSecurity(jsonError("This account has no password. Create a new account.", 400));
     await issueSession(user.id);
-    return jsonOk({ user: toPublicUser(user) });
+    return withSecurity(jsonOk({ user: toPublicUser(user) }));
   }
 
-  return jsonError("Unknown auth action.", 404);
+  return withSecurity(jsonError("Unknown auth action.", 404));
 }

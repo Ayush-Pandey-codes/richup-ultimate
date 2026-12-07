@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { db } from "@/db";
 import { reports } from "@/db/schema";
-import { jsonError, jsonOk, rateLimit, readJson, requireUser } from "@/lib/api";
+import { jsonError, jsonOk, standardRateLimit, readJson, requireUser, securityHeaders } from "@/lib/api";
 
 export const dynamic = "force-dynamic";
 
@@ -11,10 +11,21 @@ const schema = z.object({
   reason: z.string().trim().min(3).max(280),
 });
 
+function withSecurity(response: Response): Response {
+  const headers = securityHeaders();
+  Object.entries(headers).forEach(([key, value]) => {
+    response.headers.set(key, value);
+  });
+  return response;
+}
+
 export async function POST(request: Request) {
   const auth = await requireUser();
-  if ("error" in auth) return auth.error;
-  if (!rateLimit(`report:${auth.user.id}`, 5, 60_000)) return jsonError("Too many reports submitted.", 429);
+  if ("error" in auth) return withSecurity(auth.error);
+  
+  const rateLimitResult = await standardRateLimit(request);
+  if (!rateLimitResult.allowed) return withSecurity(jsonError(`Too many reports submitted. Please wait ${rateLimitResult.retryAfter} seconds.`, 429));
+  
   const body = await readJson(request);
   const parsed = schema.safeParse(body);
   if (!parsed.success) return jsonError("Describe the problem in a few words.");

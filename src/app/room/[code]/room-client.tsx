@@ -12,6 +12,7 @@ import {
   Loader2,
   Play,
   Settings2,
+  Share2,
   Trash2,
   UserPlus,
   Users,
@@ -186,7 +187,6 @@ export default function RoomClient({
           </Link>
           <h1 className="text-3xl font-black text-white">{room.name}</h1>
           <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-            <span className="chip font-mono text-sm tracking-[0.22em]">{room.code}</span>
             <span className="chip">{room.mode} rules</span>
             <span className="chip">{room.players.length}/{room.maxPlayers} seats</span>
             <span className="chip">{room.isPrivate ? "Private" : "Public"}</span>
@@ -227,6 +227,71 @@ export default function RoomClient({
           </button>
         </div>
       </header>
+
+      {/* Invite Code Section - prominently displayed */}
+      <div className="panel p-5 bg-gradient-to-r from-ink/80 to-ink/60 border-gold/30">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <span className="text-xs font-bold uppercase tracking-[0.14em] text-sky">Room Code</span>
+            <span className="font-mono text-2xl sm:text-3xl tracking-[0.4em] bg-black/40 px-4 py-2 rounded-lg border border-gold/30 text-gold select-all" style={{ letterSpacing: "0.4em" }}>
+              {room.code}
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(inviteLink);
+                  toast("Invite link copied!", "success");
+                } catch {
+                  await navigator.clipboard.writeText(room.code);
+                  toast(`Code copied: ${room.code}`, "success");
+                }
+              }}
+            >
+              <ClipboardCopy className="h-4 w-4" /> Copy Code
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(inviteLink);
+                  toast("Full invite link copied!", "success");
+                } catch {
+                  toast(`Link: ${inviteLink}`, "info");
+                }
+              }}
+            >
+              <ClipboardCopy className="h-4 w-4" /> Copy Link
+            </button>
+            {navigator.share ? (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={async () => {
+                  try {
+                    await navigator.share({
+                      title: `Join "${room.name}" on Richup Ultimate`,
+                      text: `Join my game: ${room.name}`,
+                      url: inviteLink,
+                    });
+                  } catch {
+                    // user cancelled or share failed
+                  }
+                }}
+              >
+                <Share2 className="h-4 w-4" /> Share
+              </button>
+            ) : null}
+          </div>
+        </div>
+        <p className="mt-2 text-xs text-muted text-center sm:text-left">
+          Share the code <span className="font-mono">{room.code}</span> or the link above. Players can join at <span className="font-mono">/room/{room.code}</span>.
+        </p>
+      </div>
 
       <div className="grid gap-4 lg:grid-cols-[1.35fr_1fr]">
         <section className="panel p-5">

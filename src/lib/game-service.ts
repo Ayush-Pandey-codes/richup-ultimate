@@ -3,7 +3,7 @@ import { randomInt } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { gamePlayers, games, rooms, roomPlayers, worldEventLog, type GameRow } from "@/db/schema";
-import { applyAction, createGame, ensureWorld, netWorth } from "@/lib/game/engine";
+import { applyAction, createGame, ensureWorld, netWorth, pushEvent } from "@/lib/game/engine";
 import { redactState } from "@/lib/game/world";
 import { tickGame } from "@/lib/game/tick";
 import type { EngineContext, GameAction, GameState } from "@/lib/game/types";
@@ -108,6 +108,21 @@ export async function loadGameForViewer(gameId: string, userId: string): Promise
     let version = game.version;
     if (game.status !== "finished") {
       const ticked = tickGame(state, serverContext());
+      
+      // Handle player reconnection: if this user was disconnected and converted to AI, restore them
+      if (isMember) {
+        const player = ticked.players.find((p) => p.id === userId);
+        if (player && player.isAi && !player.bankrupt) {
+          // Check if this player was originally human (has no aiDifficulty or was marked as disconnected)
+          // Restore as human player
+          player.isAi = false;
+          player.aiDifficulty = undefined;
+          player.isDisconnected = false;
+          player.disconnectedAt = undefined;
+          pushEvent(ticked, { type: "system", message: `${player.name} has reconnected.`, playerId: player.id });
+        }
+      }
+      
       if (JSON.stringify(ticked) !== JSON.stringify(state)) {
         version = await persistState(tx, game, ticked);
       }

@@ -158,20 +158,21 @@ export default function GameBoard({
   const currentBoard = useMemo(() => getBoard(state.rules.boardMap), [state.rules.boardMap]);
 
   return (
-    <div className="board-shell relative w-full select-none p-1.5 sm:p-2.5">
-      <div className="grid aspect-square w-full grid-cols-11 grid-rows-11 gap-[2px] sm:gap-[3px]">
-        {currentBoard.map((space) => (
-          <Tile
-            key={space.id}
-            space={space}
-            property={state.properties.find((entry) => entry.spaceId === space.id) ?? null}
-            state={state}
-            selected={selected === space.id}
-            affected={affectedSet.has(space.id)}
-            hovered={hoveredProperties.has(space.id)}
-            onSelect={onSelect}
-          />
-        ))}
+    <>
+      <div className="board-shell relative w-full select-none p-1.5 sm:p-2.5">
+        <div className="grid aspect-square w-full grid-cols-11 grid-rows-11 gap-[2px] sm:gap-[3px]">
+          {currentBoard.map((space) => (
+            <Tile
+              key={space.id}
+              space={space}
+              property={state.properties.find((entry) => entry.spaceId === space.id) ?? null}
+              state={state}
+              selected={selected === space.id}
+              affected={affectedSet.has(space.id)}
+              hovered={hoveredProperties.has(space.id)}
+              onSelect={onSelect}
+            />
+          ))}
 
         <div className="col-start-2 col-end-11 row-start-2 row-end-11 flex flex-col items-center justify-center gap-2 rounded-xl border border-white/5 bg-[#07101d]/80 px-2 py-3 text-center sm:gap-3">
           <div className="flex items-center gap-2">
@@ -231,5 +232,21 @@ export default function GameBoard({
         })}
       </div>
     </div>
-  );
+    <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-[10px] text-slate-300" aria-label="Player colors">
+      {state.players
+        .filter((player) => !player.bankrupt)
+        .map((player) => {
+          const color = PLAYER_COLORS[state.players.findIndex((entry) => entry.id === player.id) % PLAYER_COLORS.length];
+          const isCurrent = active?.id === player.id;
+          return (
+            <span key={player.id} className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-ink/50 border border-line/50" style={{ borderColor: color }}>
+              <span className="w-2 h-2 rounded-full" style={{ background: color }} aria-hidden="true" />
+              {player.name}
+              {isCurrent ? " ●" : ""}
+            </span>
+          );
+        })}
+    </div>
+  </>
+);
 }
