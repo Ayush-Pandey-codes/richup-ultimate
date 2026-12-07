@@ -57,8 +57,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const auth = await requireUser();
   if ("error" in auth) return withSecurity(auth.error);
-  
-  if (!auth.user.isGuest === false) return withSecurity(jsonError("Only registered users can create custom games.", 403));
+  if (auth.user.isGuest) return withSecurity(jsonError("Only registered users can create custom games.", 403));
   
   const rateLimitResult = await strictRateLimit(request);
   if (!rateLimitResult.allowed) {

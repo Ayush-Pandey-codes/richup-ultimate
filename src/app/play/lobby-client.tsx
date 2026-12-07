@@ -103,6 +103,10 @@ export default function LobbyClient({
     await start("create", async () => {
       const activeUser = await ensureSession();
       setUser(activeUser);
+      if (activeUser.isGuest) {
+        toast("Please sign up to create rooms. Guests can only join via code.", "error");
+        return;
+      }
       const data = await api<{ room: { code: string } }>("/api/rooms", {
         method: "POST",
         body: JSON.stringify({ name: roomName || undefined, mode, maxPlayers, isPrivate, rules: { boardMap, teamsEnabled, teamCount } }),
@@ -115,6 +119,10 @@ export default function LobbyClient({
     await start("quick", async () => {
       const activeUser = await ensureSession();
       setUser(activeUser);
+      if (activeUser.isGuest) {
+        toast("Please sign up for quick play. Guests can only join via code.", "error");
+        return;
+      }
       const data = await api<{ room: { code: string } }>("/api/matchmaking", {
         method: "POST",
         body: JSON.stringify({ mode }),

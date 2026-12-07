@@ -48,6 +48,7 @@ export async function GET() {
 export async function POST(request: Request) {
   const auth = await requireUser();
   if ("error" in auth) return withSecurity(auth.error);
+  if (auth.user.isGuest) return withSecurity(jsonError("Please sign up to purchase or equip cosmetics.", 403));
   
   const rateLimitResult = await strictRateLimit(request);
   if (!rateLimitResult.allowed) return withSecurity(jsonError(`Too many requests. Please wait ${rateLimitResult.retryAfter} seconds.`, 429));
