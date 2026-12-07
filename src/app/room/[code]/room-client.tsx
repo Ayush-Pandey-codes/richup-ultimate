@@ -35,6 +35,8 @@ interface SettingsState {
   worldEventsEnabled: boolean;
   investmentsEnabled: boolean;
   eventFrequencyLoops: number;
+  teamsEnabled: boolean;
+  teamCount: number;
 }
 
 export default function RoomClient({
@@ -93,6 +95,8 @@ export default function RoomClient({
         worldEventsEnabled: room.rules.worldEventsEnabled,
         investmentsEnabled: room.rules.investmentsEnabled,
         eventFrequencyLoops: room.rules.eventFrequencyLoops,
+        teamsEnabled: room.rules.teamsEnabled ?? false,
+        teamCount: room.rules.teamCount ?? 2,
       });
     }
   }, [room]);
@@ -138,6 +142,8 @@ export default function RoomClient({
             worldEventsEnabled: settings.worldEventsEnabled,
             investmentsEnabled: settings.investmentsEnabled,
             eventFrequencyLoops: settings.eventFrequencyLoops,
+            teamsEnabled: settings.teamsEnabled,
+            teamCount: settings.teamCount,
           },
         }),
       });
@@ -444,6 +450,21 @@ export default function RoomClient({
                       <input type="checkbox" className="h-4 w-4 accent-emerald-400" checked={settings.investmentsEnabled} onChange={(event) => setSettings({ ...settings, investmentsEnabled: event.target.checked })} />
                       Enable investments
                     </label>
+                    <div className="rounded-xl border border-line bg-ink/50 p-3">
+                      <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-amber-400">Teams</p>
+                      <label className="mt-2 flex items-center gap-2 text-sm text-slate-300">
+                        <input type="checkbox" className="h-4 w-4 accent-emerald-400" checked={settings.teamsEnabled} onChange={(event) => setSettings({ ...settings, teamsEnabled: event.target.checked })} />
+                        Enable teams (shared money, team victory)
+                      </label>
+                      <div className="mt-2">
+                        <label htmlFor="setting-team-count" className="label">Teams</label>
+                        <select id="setting-team-count" className="input" value={settings.teamCount} onChange={(event) => setSettings({ ...settings, teamCount: Number(event.target.value) })} disabled={!settings.teamsEnabled}>
+                          <option value="2">2 teams (4v4 max)</option>
+                          <option value="3">3 teams</option>
+                          <option value="4">4 teams</option>
+                        </select>
+                      </div>
+                    </div>
                   </div>
                   <button type="button" className="btn btn-primary w-full" onClick={() => void saveSettings()} disabled={busy === "settings" || room.status !== "waiting"}>
                     {busy === "settings" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />} Save settings

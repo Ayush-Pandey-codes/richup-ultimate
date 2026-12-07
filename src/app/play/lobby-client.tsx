@@ -63,6 +63,8 @@ export default function LobbyClient({
   const [boardMap, setBoardMap] = useState("classic");
   const [maxPlayers, setMaxPlayers] = useState(4);
   const [isPrivate, setIsPrivate] = useState(true);
+  const [teamsEnabled, setTeamsEnabled] = useState(false);
+  const [teamCount, setTeamCount] = useState(2);
   const [joinCode, setJoinCode] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -103,7 +105,7 @@ export default function LobbyClient({
       setUser(activeUser);
       const data = await api<{ room: { code: string } }>("/api/rooms", {
         method: "POST",
-        body: JSON.stringify({ name: roomName || undefined, mode, maxPlayers, isPrivate, rules: { boardMap } }),
+        body: JSON.stringify({ name: roomName || undefined, mode, maxPlayers, isPrivate, rules: { boardMap, teamsEnabled, teamCount } }),
       });
       router.push(`/room/${data.room.code}`);
     });
@@ -264,6 +266,21 @@ export default function LobbyClient({
                   {[2, 3, 4, 5, 6, 7, 8].map((count) => (
                     <option key={count} value={count}>{count}</option>
                   ))}
+                </select>
+              </div>
+            </div>
+            <div className="rounded-xl border border-line bg-ink/50 p-3">
+              <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-amber-400">Teams</p>
+              <label className="mt-2 flex items-center gap-2 text-sm text-slate-300">
+                <input type="checkbox" className="h-4 w-4 accent-emerald-400" checked={teamsEnabled} onChange={(event) => setTeamsEnabled(event.target.checked)} />
+                Enable teams
+              </label>
+              <div className="mt-2">
+                <label htmlFor="room-team-count" className="label">Teams</label>
+                <select id="room-team-count" className="input" value={teamCount} onChange={(event) => setTeamCount(Number(event.target.value))} disabled={!teamsEnabled}>
+                  <option value="2">2 teams (4v4 max)</option>
+                  <option value="3">3 teams</option>
+                  <option value="4">4 teams</option>
                 </select>
               </div>
             </div>
