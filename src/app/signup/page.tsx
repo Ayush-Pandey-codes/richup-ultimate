@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { Copy, Loader2, ShieldCheck, UserPlus } from "lucide-react";
 import { api, type SessionUser } from "@/lib/client";
 import { useAuth, useToast } from "@/components/providers";
+import { TurnstileWidget } from "@/components/auth/turnstile";
 
 export default function SignupPage() {
   const router = useRouter();
@@ -16,6 +17,9 @@ export default function SignupPage() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [verifyUrl, setVerifyUrl] = useState<string | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState<string>("");
+
+  const siteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "";
 
   useEffect(() => {
     if (user?.isGuest) setUsername(user.username);
@@ -29,7 +33,7 @@ export default function SignupPage() {
     try {
       const data = await api<{ user: SessionUser; verifyUrl: string | null }>(
         upgrading ? "/api/auth/upgrade" : "/api/auth/register",
-        { method: "POST", body: JSON.stringify({ email, username, password }) },
+        { method: "POST", body: JSON.stringify({ email, username, password, turnstileToken }) },
       );
       setUser(data.user);
       setVerifyUrl(data.verifyUrl);
@@ -38,6 +42,7 @@ export default function SignupPage() {
       toast(error instanceof Error ? error.message : "Could not create the account.", "error");
     } finally {
       setBusy(false);
+      setTurnstileToken("");
     }
   }
 
@@ -100,6 +105,12 @@ export default function SignupPage() {
           <input id="password" type="password" className="input" autoComplete="new-password" required minLength={8} maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} />
           <p className="mt-1 text-xs text-muted">At least 8 characters. Stored as a salted scrypt hash.</p>
         </div>
+        {siteKey ? (
+          <div className="pt-2">
+            <TurnstileWidget siteKey={siteKey} onToken={setTurnstileToken} theme="auto" />
+            <p className="mt-1 text-xs text-muted text-center">Protected by Cloudflare Turnstile</p>
+          </div>
+        ) : null}
         <button type="submit" className="btn btn-primary w-full" disabled={busy}>
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserPlus className="h-4 w-4" />}
           {upgrading ? "Upgrade account" : "Create account"}

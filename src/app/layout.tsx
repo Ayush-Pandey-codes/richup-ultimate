@@ -22,6 +22,13 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
+      <head>
+        <script
+          async
+          src="https://challenges.cloudflare.com/turnstile/v0/api.js"
+          defer
+        />
+      </head>
       <body className="antialiased">
         <Providers>
           <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[200] focus:rounded-lg focus:bg-mint focus:px-3 focus:py-2 focus:text-sm focus:font-bold focus:text-black">

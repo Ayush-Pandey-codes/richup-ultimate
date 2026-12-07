@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { KeyRound, Loader2, LogIn, UserRound } from "lucide-react";
 import { api, ensureSession, type SessionUser } from "@/lib/client";
 import { useAuth, useToast } from "@/components/providers";
+import { TurnstileWidget } from "@/components/auth/turnstile";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -15,6 +16,9 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [next, setNext] = useState("/play");
+  const [turnstileToken, setTurnstileToken] = useState<string>("");
+
+  const siteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? "";
 
   useEffect(() => {
     const target = new URLSearchParams(window.location.search).get("next");
@@ -27,7 +31,7 @@ export default function LoginPage() {
     try {
       const data = await api<{ user: SessionUser }>("/api/auth/login", {
         method: "POST",
-        body: JSON.stringify({ identifier, password }),
+        body: JSON.stringify({ identifier, password, turnstileToken }),
       });
       setUser(data.user);
       toast(`Welcome back, ${data.user.username}.`, "success");
@@ -35,6 +39,7 @@ export default function LoginPage() {
     } catch (error) {
       toast(error instanceof Error ? error.message : "Could not sign in.", "error");
       setBusy(false);
+      setTurnstileToken("");
     }
   }
 
@@ -55,6 +60,12 @@ export default function LoginPage() {
           <label htmlFor="password" className="label">Password</label>
           <input id="password" type="password" className="input" autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} />
         </div>
+        {siteKey ? (
+          <div className="pt-2">
+            <TurnstileWidget siteKey={siteKey} onToken={setTurnstileToken} theme="auto" />
+            <p className="mt-1 text-xs text-muted text-center">Protected by Cloudflare Turnstile</p>
+          </div>
+        ) : null}
         <button type="submit" className="btn btn-primary w-full" disabled={busy}>
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <LogIn className="h-4 w-4" />}
           Sign in
